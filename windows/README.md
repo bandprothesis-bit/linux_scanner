@@ -22,7 +22,7 @@ A third script, **vulnagent-ai.ps1**, finds the **AI agents** on each machine (c
 
 Without DefectDojo, use [vulnagent-local](../windows-local/README.md): the same checks, with the reports kept on each machine.
 
-Each machine becomes its own DefectDojo product under the product type **Windows servers**. Fixed findings close automatically, new ones are added, and notes and risk acceptances are kept, the same as on Linux.
+Each machine becomes its own DefectDojo asset in the organization **Windows servers** (DefectDojo 3 calls products *assets* and product types *organizations*; the API and the settings keep the old names). Fixed findings close automatically, new ones are added, and notes and risk acceptances are kept, the same as on Linux.
 
 Defender antivirus signature updates are ignored. Non-security updates are left out unless you turn on `include_non_security_updates`.
 
@@ -49,14 +49,14 @@ The installer does four things:
 1. Copies the agent, the hardening script and the AI agent scan to `C:\Program Files\vulnagent\`.
 2. Writes `C:\ProgramData\vulnagent\defectdojo.json`. Only SYSTEM and Administrators can read that folder, because the file holds the key.
 3. Creates the scheduled task **vulnagent**, which runs daily at 03:30 plus up to 45 minutes of random delay, and the tasks **vulnagent-hardening** and **vulnagent-ai** at the same time. Both only check and report; they change nothing.
-4. Runs the first scan, hardening check and AI agent scan. The scan takes 2–10 minutes, mostly the Windows Update search. Then the server appears in DefectDojo under **Products**.
+4. Runs the first scan, hardening check and AI agent scan. The scan takes 2–10 minutes, mostly the Windows Update search. Then the server appears in DefectDojo under **Assets → All Assets**.
 
 Installer options:
 
 | Option | Meaning |
 |---|---|
-| `-ProductType "Site B servers"` | Group the machine under another product type. It is created if missing. |
-| `-ProductName "{short}"` | Name the product by computer name instead of the full DNS name. |
+| `-ProductType "Site B servers"` | Group the machine in another organization. It is created if missing. |
+| `-ProductName "{short}"` | Name the asset by computer name instead of the full DNS name. |
 | `-At 22:00` | Change the time of the daily run. |
 | `-Insecure` | Accept a self-signed HTTPS certificate on DefectDojo. Better: import your internal CA into the server's *Trusted Root Certification Authorities*. |
 | `-NoRun` | Don't run the first scan now. |
@@ -143,7 +143,7 @@ Turn it off with `"include_outlook": false`.
 
 ## AI agent scan
 
-A third script, **vulnagent-ai.ps1** (task **vulnagent-ai**), finds the AI agents on each machine: what is installed for each user, what is running, and the risks they bring. It reports to the same DefectDojo product, in the engagement **ai-agents**, and writes `C:\ProgramData\vulnagent\reports\ai-agents.html`.
+A third script, **vulnagent-ai.ps1** (task **vulnagent-ai**), finds the AI agents on each machine: what is installed for each user, what is running, and the risks they bring. It reports to the same DefectDojo asset, in the engagement **ai-agents**, and writes `C:\ProgramData\vulnagent\reports\ai-agents.html`.
 
 It looks in every user profile and machine-wide for:
 
@@ -290,7 +290,7 @@ Keep in mind:
 
 ### In DefectDojo
 
-Each failed check becomes one finding in the machine's product, in the engagement **hardening**, with the check's severity. The description says why it matters, the expected value, the baseline setting, the CIS recommendation and, on Server 2019 and 2022, the DISA STIG ID. The mitigation shows the current value and how to fix it. Fixed checks close at the next run.
+Each failed check becomes one finding in the machine's asset, in the engagement **hardening**, with the check's severity. The description says why it matters, the expected value, the baseline setting, the CIS recommendation and, on Server 2019 and 2022, the DISA STIG ID. The mitigation shows the current value and how to fix it. Fixed checks close at the next run.
 
 Filter by the tag `hardening` to see all of them across the fleet. The tags `fix-safe`, `fix-review`, `fix-cis` and `fix-manual` say how each one can be fixed.
 
@@ -351,8 +351,8 @@ These checks then show as *Exception* in the report. They are not sent to Defect
 | Key | Default | Meaning |
 |---|---|---|
 | `url`, `api_token` | – | DefectDojo address and API v2 key. |
-| `product_type` | `Windows servers` | DefectDojo product type. Created if missing. |
-| `product_name` | `{host}` | `{host}` is the full DNS name, `{short}` the computer name. |
+| `product_type` | `Windows servers` | DefectDojo organization (product type in the API). Created if missing. |
+| `product_name` | `{host}` | The asset's name. `{host}` is the full DNS name, `{short}` the computer name. |
 | `windows_update_source` | `default` | `default` uses the machine's own setting: WSUS if configured, otherwise Windows Update. `windows_update` asks Microsoft directly, bypassing WSUS. `microsoft_update` also covers SQL Server and Office, but only on machines where "updates for other Microsoft products" is enabled. |
 | `include_non_security_updates` | `false` | Also report non-security updates, as Info. |
 | `include_runtimes` | `true` | The end-of-life and patch checks for .NET, Java, Python, Node.js, PowerShell and SQL Server. |
@@ -369,13 +369,13 @@ These checks then show as *Exception* in the report. They are not sent to Defect
 | `close_old_findings` | `true` | Close findings that are no longer found. Skipped automatically when part of the scan failed. |
 | `minimum_severity` | `Info` | Don't import findings below this. |
 | `verify_tls` | `true` | `false` accepts any certificate (same as `-Insecure`). |
-| `hardening_engagement`, `hardening_test_title` | `hardening` | Where the hardening findings go in each product. |
+| `hardening_engagement`, `hardening_test_title` | `hardening` | Where the hardening findings go in each asset. |
 | `hardening_exclude` | `[]` | Hardening checks that are accepted deviations on this machine: IDs, patterns such as `"DEF-*"`, or areas such as `"Firewall"`. |
 | `hardening_include_passed` | `false` | Also send passed hardening checks, as Info, for a complete compliance record in DefectDojo. |
 | `cis_checks` | `true` | Also check the CIS Level 1 settings outside the Microsoft baseline (`CIS-001` and up). |
 | `iis_checks` | `true` | Check the IIS settings (`IIS-01` and up), where IIS is installed. |
 | `sql_checks` | `true` | Check the SQL Server settings (`SQL-01` and up), where SQL Server is installed. |
-| `ai_engagement`, `ai_test_title` | `ai-agents` | Where the AI agent findings go in each product. |
+| `ai_engagement`, `ai_test_title` | `ai-agents` | Where the AI agent findings go in each asset. |
 | `ai_inventory` | `true` | Also send every AI agent and MCP server found, as Info. |
 | `ai_osv` | `true` | Look up known vulnerabilities of the AI agents on OSV.dev. Set to `false` on machines without internet access. |
 | `ai_allowed` | `[]` | Approved AI agents (names as in the report, wildcards allowed). When set, every other agent is reported. |

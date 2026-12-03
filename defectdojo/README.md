@@ -4,7 +4,7 @@ This add-on sends every machine's vulnagent results to one central [DefectDojo](
 
 After each daily run, `vulnagent-dojo` uploads the report:
 
-- **One product per machine.** DefectDojo creates the product the first time that machine reports.
+- **One asset per machine.** DefectDojo creates the asset the first time that machine reports. (DefectDojo 3 calls products *assets* and product types *organizations*; the API and the settings below keep the old names.)
 - **Fixed findings close automatically.** A vulnerability that is gone in the next report is closed.
 - **New findings are added.** Unchanged ones keep their history, notes, assignments and risk acceptances.
 - **Findings are tagged** by layer (`os`, `library`, `runtime`, `advisory`), by ecosystem (`debian-13`, `pypi`, `maven`, …) and with `os-managed`, so you can filter in DefectDojo.
@@ -74,7 +74,7 @@ sudo vulnagent-dojo
 sudo systemctl start vulnagent.service
 ```
 
-The machine then appears in DefectDojo under **Products**.
+The machine then appears in DefectDojo under **Assets → All Assets**.
 
 You can also upload by hand without installing anything:
 
@@ -97,8 +97,8 @@ Make `my-defectdojo.json` from `defectdojo.example.json`, with your URL and toke
 | Key | Default | Meaning |
 |---|---|---|
 | `url`, `api_token` | – | DefectDojo base URL and API v2 key. The token can also come from env `DD_API_TOKEN`. |
-| `product_type` | `Linux servers` | Group of products. Created if missing. Use one per site or department, for example. |
-| `product_name` | `{host}` | `{host}` is the FQDN and `{short}` the short hostname. |
+| `product_type` | `Linux servers` | The organization the machines are grouped in (product type in the API). Created if missing. Use one per site or department, for example. |
+| `product_name` | `{host}` | The asset's name. `{host}` is the FQDN and `{short}` the short hostname. |
 | `close_old_findings` | `true` | Close findings no longer reported. Skipped automatically when the scan had errors, so an OSV timeout does not close everything. |
 | `include_os_managed_libraries` | `true` | Libraries installed by OS packages, tagged `os-managed`. They may be false positives because of distro backports. Set to `false` to leave them out. |
 | `include_runtimes` | `true` | Upload EOL or outdated runtime findings. |
@@ -111,7 +111,7 @@ Make `my-defectdojo.json` from `defectdojo.example.json`, with your URL and toke
 ## Useful DefectDojo views
 
 - **Dashboard:** open findings by severity across all machines.
-- **Findings → Open findings:** filter by tag (`os`, `library`, `maven`, `os-managed`, `certificate`), severity or product. Tag `certificate` with severity High or Medium lists every certificate that needs renewing, across all Linux and Windows machines.
-- **Products → (machine) → Findings:** everything open on one machine. The **Metrics** tab shows the trend.
-- **Product type → SLA configuration:** fix deadlines per severity, with breach alerts.
+- **Findings → Open findings:** filter by tag (`os`, `library`, `maven`, `os-managed`, `certificate`), severity or asset. Tag `certificate` with severity High or Medium lists every certificate that needs renewing, across all Linux and Windows machines.
+- **Assets → All Assets → (machine) → Findings:** everything open on one machine. The **Metrics** tab shows the trend.
+- **Configuration → SLA Configuration:** fix deadlines per severity, with breach alerts. The default one applies to every asset; choose another in an asset's settings.
 - **Risk acceptance / false positive:** marks a finding so later uploads do not reopen it.

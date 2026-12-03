@@ -5,7 +5,7 @@ A ready-to-run DefectDojo for the Linux and Windows agents: one folder, one comm
 - **Pinned version:** DefectDojo 3.5.200, with the PostgreSQL 18 and Valkey images that release uses. Upgrades happen when you change `DD_VERSION`.
 - **No default passwords:** `setup.sh` writes random secrets to `.env`. Compose refuses to start without them; DefectDojo's own file falls back to secrets that are public.
 - **HTTPS out of the box:** a certificate from a local CA that `setup.sh` creates, or your own certificate. Port 8080 redirects to 8443.
-- **API user for the agents:** `vulnagent`, with the global role Maintainer (it creates one product per machine), and its API key printed at the end.
+- **API user for the agents:** `vulnagent`, with the global role Maintainer (it creates one asset per machine), and its API key printed at the end.
 - **Images from Docker Hub.** DefectDojo's file pulls through `registry.defectdojo.com`, which logs each pull with your IP address for DefectDojo's sales contact.
 - **Ready for production use:** health checks, restart after a reboot, log rotation, and `backup.sh` and `restore.sh`.
 
@@ -67,6 +67,10 @@ $env:DD_API_TOKEN = '<agent key>'; .\install.ps1 -Url https://dojo.example.local
 For many machines, distribute `defectdojo-ca.crt` with Group Policy (*Computer Configuration → Policies → Windows Settings → Security Settings → Public Key Policies → Trusted Root Certification Authorities*), or with an Intune *Trusted certificate* profile.
 
 The CA can sign certificates for any name, so keep `ca/ca.key` on the server only. It never leaves the `ca` folder and isn't mounted into any container.
+
+After its first upload, each machine appears under *Assets → All Assets*, in the organization *Linux servers* or *Windows servers*. Open a machine's *Engagements* tab to see its scan (`vulnagent`), hardening check (`hardening`) and AI agent scan (`ai-agents`) separately. To see one of them for all machines, bookmark a tag filter, for example `https://dojo.example.local:8443/finding/open?tags=hardening` or `...?tags=ai-agent`.
+
+DefectDojo 3 calls products *assets* and product types *organizations*. The API and the agents' settings keep the old names (`product_type`, `product_name`, `-ProductType`).
 
 ## Daily operation
 
@@ -183,7 +187,7 @@ Python settings that have no variable go into `extra_settings/` (see the README 
 ## Security notes
 
 - **Docker bypasses the host firewall.** Ports that Docker publishes are not blocked by `ufw` or firewalld rules. To limit who can reach DefectDojo, use the network's firewall, a cloud security group, rules in iptables' `DOCKER-USER` chain, or `DD_BIND_ADDRESS`.
-- **Rights of the `vulnagent` user.** It has the global role Maintainer, which can create, change and delete products, findings and engagements. If a machine with the key is lost, replace the key with `./setup.sh --new-agent-token`: the old key stops working at once. Then update the agents with the new one.
+- **Rights of the `vulnagent` user.** It has the global role Maintainer, which can create, change and delete assets, findings and engagements. If a machine with the key is lost, replace the key with `./setup.sh --new-agent-token`: the old key stops working at once. Then update the agents with the new one.
 - **The admin password** printed by `setup.sh` is also in `.env`. Change it after the first login. The one in `.env` is only used on the very first start.
 - **Changing the registry.** `DD_IMAGE_REGISTRY=registry.defectdojo.com` pulls through DefectDojo's registry instead. It avoids Docker Hub's rate limits, but logs your pulls.
 

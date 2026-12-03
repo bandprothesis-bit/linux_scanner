@@ -6,7 +6,7 @@ Every night it does this for each customer:
 
 1. Signs in to the customer's Microsoft tenant with a read-only app registration.
 2. Reads the device list and the vulnerabilities per device from the Defender API.
-3. Uploads each device as its own DefectDojo product, `<device> (<customer>)`, under a product type named after the customer:
+3. Uploads each device as its own DefectDojo asset, `<device> (<customer>)`, in an organization named after the customer:
    - **New findings** are added.
    - **Fixed findings** are closed.
    - **History**, notes and risk acceptances are kept.
@@ -104,7 +104,7 @@ Import now instead of waiting for the night:
 sudo /usr/local/sbin/defender-dojo --customer Contoso
 ```
 
-In DefectDojo, go to **Product Types → Contoso**. There is one product per device, each with its findings.
+In DefectDojo, go to **Assets → All Organizations → Contoso**. There is one asset per device, each with its findings. (DefectDojo 3 calls product types *organizations* and products *assets*; the API and `product_type` keep the old names.)
 
 To pause a customer, set `"enabled": false`. To preview what would be uploaded, run `--dry-run -o /tmp/preview`; it writes one JSON file per device.
 
@@ -134,6 +134,6 @@ To pause a customer, set `"enabled": false`. To preview what would be uploaded, 
 
 ## Notes
 
-- **Product names** look like `dc01.contoso.local (Contoso)`. DefectDojo needs product names to be unique across all customers, so keep `{customer}` in `product_name`. Two devices with the same name in one tenant get the Defender device ID added.
-- **Retired devices** stop being uploaded after 30 days without contact. Their products stay in DefectDojo until you delete them.
+- **Asset names** look like `dc01.contoso.local (Contoso)`. DefectDojo needs asset names to be unique across all customers, so keep `{customer}` in `product_name`. Two devices with the same name in one tenant get the Defender device ID added.
+- **Retired devices** stop being uploaded after 30 days without contact. Their assets stay in DefectDojo until you delete them.
 - **API limits:** Defender allows 100 API calls per minute. A customer needs only a few calls per night, even with thousands of devices.
