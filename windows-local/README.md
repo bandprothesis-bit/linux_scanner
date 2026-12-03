@@ -82,6 +82,8 @@ From an admin workstation, in the `windows-local` folder, as a user who is admin
 
 It installs on each machine and starts the first scan, hardening check and AI agent scan in the background. The reports stay on each machine. `-At`, `-KeepDays`, `-NoHardening` and `-NoAiScan` work as in the installer.
 
+On Windows 11 machines with Administrator protection on (hardening check `UAC-07`), a domain account in the local Administrators group gets no administrator rights over WinRM, so this script cannot install there unless the policy *User Account Control: Allow remote logon with elevated privileges for domain users in the local Administrators group when Administrator protection is enabled* is turned on.
+
 ## The reports
 
 Everything is in `C:\vulnagent-local\reports`:

@@ -190,9 +190,11 @@ Report without uploading: `powershell -ExecutionPolicy Bypass -File "C:\Program 
 |---|---|
 | Server (member or standalone) | Windows Server 2025 v2602, *Member Server* |
 | Domain controller | Windows Server 2025 v2602, *Domain Controller* |
-| Workstation | Windows 11 v25H2 |
+| Workstation | Windows 11 v26H2 |
 
 The values are the newest baseline's, also on Windows Server 2016, 2019 and 2022. Settings that need a newer Windows than the machine has are skipped. On top of the baseline it checks Microsoft's guidance on TLS 1.0/1.1, PowerShell 2.0 and the Print Spooler.
+
+On Windows 11 24H2 and later, `UAC-07` checks that Administrator protection is on. It is a *review* fix: afterwards a domain account in the local Administrators group gets no administrator rights over WinRM, so `deploy-fleet.ps1` can no longer install or update the agent on that machine, unless the policy *User Account Control: Allow remote logon with elevated privileges for domain users in the local Administrators group when Administrator protection is enabled* is turned on.
 
 About 120 to 150 checks apply per machine, plus the CIS Level 1 checks and, where IIS or SQL Server is installed, their checks (see below):
 
@@ -201,14 +203,14 @@ About 120 to 150 checks apply per machine, plus the CIS Level 1 checks and, wher
 | SMB | SMB 1.0 off, signing required, no insecure guest logons, anonymous access blocked |
 | Network | LLMNR and NetBIOS name resolution off, hardened SYSVOL/NETLOGON paths, LDAP signing |
 | Credentials | WDigest off, NTLMv2 only, LSA protection, Credential Guard, anonymous enumeration blocked |
-| Accounts | UAC, password length and lockout, Guest disabled, no stored auto-logon password, LAPS |
+| Accounts | UAC, Administrator protection (Windows 11), password length and lockout, Guest disabled, no stored auto-logon password, LAPS |
 | User rights | Debug, act as OS, backup/restore and similar rights; local admins denied network and RDP logon |
 | Audit | 23–30 advanced audit subcategories, command line in 4688 events, PowerShell script block logging, event log sizes |
 | Defender | Real-time, behaviour and cloud protection, PUA blocking, attack surface reduction rules, network protection |
 | Firewall | All three profiles on, inbound blocked by default, logging |
 | Remote access | RDP with NLA and high encryption, WinRM without Basic auth or unencrypted traffic |
-| System | AutoRun off, AlwaysInstallElevated off, Point and Print restricted, Print Spooler on DCs, PowerShell 2.0 removed, Secure Boot, BitLocker |
-| TLS | SSL 3.0, TLS 1.0 and TLS 1.1 off; strong crypto for .NET |
+| System | AutoRun off, AlwaysInstallElevated off, Point and Print restricted, Print Spooler on DCs, PowerShell 2.0 removed, Secure Boot, BitLocker, IPP class driver preferred for new printers (Windows 11) |
+| TLS | SSL 3.0, TLS 1.0 and TLS 1.1 off; strong crypto for .NET; only TLS 1.2 and 1.3 for WinINet (Windows 11) |
 
 List the checks that apply to a machine with `vulnagent-harden.ps1 -List`.
 

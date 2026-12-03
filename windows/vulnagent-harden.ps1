@@ -9,7 +9,7 @@
 
       * Windows Server 2025 (v2602), Member Server profile, for servers,
       * the Domain Controller profile of the same baseline for DCs,
-      * Windows 11 v25H2 for workstations,
+      * Windows 11 v26H2 for workstations,
 
     plus Microsoft's TLS, PowerShell 2.0 and Print Spooler guidance. Settings
     that need a newer Windows than the machine runs are skipped.
@@ -231,7 +231,7 @@ function Get-HostInfo {
 function Get-BaselineName($H) {
     if ($H.dc) { return 'Microsoft security baseline Windows Server 2025 v2602 (Domain Controller)' }
     if ($H.server) { return 'Microsoft security baseline Windows Server 2025 v2602 (Member Server)' }
-    'Microsoft security baseline Windows 11 v25H2'
+    'Microsoft security baseline Windows 11 v26H2'
 }
 
 # CIS Benchmark recommendations and DISA STIG IDs that cover the same setting as each check.
@@ -299,6 +299,8 @@ UAC-03  2.3.17.3 = = = = = = = - WN19-SO-000410/II WN22-SO-000410/II
 UAC-04  2.3.17.1 = = = = = = = - WN19-SO-000380/II WN22-SO-000380/II
 UAC-05  2.3.17.4,2.3.17.5,2.3.17.8 = = = = = = = - WN19-SO-000420/II,WN19-SO-000430/II,WN19-SO-000450/II WN22-SO-000420/II,WN22-SO-000430/II,WN22-SO-000450/II
 UAC-06  18.4.1!ms = 18.4.1 18.4.1!ms - 18.4.1!ms - 18.4.1 - WN19-MS-000020/II!ms WN22-MS-000020/II!ms
+UAC-07  - - - - - - - - - - -
+UAC-08  - - - - - - - - - - -
 ACC-01  1.1.4 = = = = = = = - WN19-AC-000070/II WN22-AC-000070/II
 ACC-02  1.1.5 = = = = = = = - WN19-AC-000080/II WN22-AC-000080/II
 ACC-03  1.1.1 - 1.1.1 = = = = = - WN19-AC-000040/II WN22-AC-000040/II
@@ -418,10 +420,12 @@ SYS-16  5.2/L2!ms = - 5.2/L2!ms - 5.2/L2!ms - - - - -
 SYS-17  - - - - - - - - - - -
 SYS-18  - - - - - - - - - - -
 SYS-19  - - - - - - - - - - -
+SYS-20  - - - - - - - - - - -
 TLS-01  - - - - - - - - - - -
 TLS-02  - - - - - - - - - - -
 TLS-03  - - - - - - - - - - -
 TLS-04  - - - - - - - - - - -
+TLS-05  - - - - - - - - - - -
 AUD-25  17.1.2!dc = - 17.1.2!dc - 17.1.2!dc - - - - -
 AUD-26  17.1.3!dc = - 17.1.3!dc - 17.1.3!dc - - - - -
 AUD-27  17.2.2!dc = - 17.2.2!dc - 17.2.2!dc - - - WN19-DC-000230/II!dc WN22-DC-000230/II!dc
@@ -1798,6 +1802,17 @@ function Get-Catalog($H) {
         ms = 'MS Security Guide: Apply UAC restrictions to local accounts on network logons = Enabled'
         impact = 'Remote administration with a local account (not a domain account) gets only standard rights.'
         items = @(Reg $SysP 'LocalAccountTokenFilterPolicy' 0 -Default 0) })
+    $list.Add(@{ id = 'UAC-07'; area = 'Accounts'; sev = 'Medium'; fix = 'review'; reboot = $true; scope = @('client'); minBuild = 26100
+        title = 'Turn on Administrator protection'
+        why = 'Each elevation gets a separate, temporary administrator token after Windows Hello or password confirmation, so malware in the user''s session cannot quietly reuse administrator rights (UAC bypasses, token theft).'
+        ms = 'User Account Control: Configure type of Admin Approval Mode = Admin Approval Mode with Administrator protection'
+        impact = 'Every elevation asks for Windows Hello or the password. Elevated programs run under a hidden administrator account, so they do not see the user''s mapped drives or per-user settings. Remote administration (WinRM, PsExec, admin shares) with a domain account in the local Administrators group no longer gets administrator rights, unless "Allow remote logon with elevated privileges for domain users" is enabled. On Windows builds without Administrator protection the setting does nothing.'
+        items = @(Reg $SysP 'TypeOfAdminApprovalMode' 2 -Default 1) })
+    $list.Add(@{ id = 'UAC-08'; area = 'Accounts'; sev = 'Low'; fix = 'safe'; scope = @('client'); minBuild = 26100
+        title = 'Ask for credentials when Administrator protection elevates'
+        why = 'A credential prompt (Windows Hello or password) proves that the administrator is at the keyboard; a consent prompt can be clicked by anyone using the unlocked session.'
+        ms = 'User Account Control: Behavior of the elevation prompt for administrators running with Administrator protection = Prompt for credentials on the secure desktop'
+        items = @(Reg $SysP 'ConsentPromptBehaviorEnhancedAdmin' 1 -Default 1) })
     $list.Add(@{ id = 'ACC-01'; area = 'Accounts'; sev = 'Medium'; fix = 'review'; kind = 'sec'; scope = @('notdc')
         title = 'Require passwords of at least 14 characters'
         why = 'Short passwords are guessed or cracked quickly. On a domain member this applies to local accounts; domain accounts follow the domain policy.'
@@ -2286,6 +2301,12 @@ function Get-Catalog($H) {
             try { $v = Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -Filter "DriveLetter='$d'" } catch { }
             $now = if (-not $v) { 'BitLocker is not available' } elseif ($v.ProtectionStatus -eq 1) { 'protection on' } else { 'protection off' }
             @{ ok = ($now -eq 'protection on'); state = $null; items = @(New-CheckItem "BitLocker on $d" 'protection on' $now ($now -eq 'protection on')) } } })
+    $list.Add(@{ id = 'SYS-20'; area = 'System'; sev = 'Low'; fix = 'safe'; scope = @('client'); minBuild = 26100
+        title = 'Prefer the Windows IPP class driver for new printers'
+        why = 'Fewer third-party printer drivers in the print spooler means less driver code that attackers can exploit.'
+        ms = 'Printers: Configure Windows Ready Print driver ranking = Enabled'
+        impact = 'New printers that support IPP (added over USB or found on the network) get the Microsoft IPP class driver instead of the vendor driver, which can lack special trays or finishing options. Printers already installed and printers added by TCP/IP address do not change.'
+        items = @(Reg "$PNT\Printers\DriverRanking" 'UseWindowsReadyPrintDriverRankingGroupPolicy' 1 -Note 'not set (on by default, but it can be turned off in Settings)') })
 
     # --- TLS -----------------------------------------------------------------
     $tls = @(
@@ -2309,6 +2330,12 @@ function Get-Catalog($H) {
                   (Reg 'HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319' 'SystemDefaultTlsVersions' 1),
                   (Reg 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319' 'SchUseStrongCrypto' 1),
                   (Reg 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319' 'SystemDefaultTlsVersions' 1)) })
+    $list.Add(@{ id = 'TLS-05'; area = 'TLS'; sev = 'Low'; fix = 'safe'; scope = @('client'); minBuild = 22000
+        title = 'Let Windows Internet (WinINet) use only TLS 1.2 and TLS 1.3'
+        why = 'This policy decides which TLS versions WinINet offers: the HTTP library of Internet Explorer mode in Edge and of many Windows programs. Without it they can still fall back to TLS 1.1 or older.'
+        ms = 'Internet Explorer: Turn off encryption support = Use TLS 1.2 and TLS 1.3 (SecureProtocols 10240 = 0x2800)'
+        impact = 'Programs that use WinINet can no longer reach servers that offer only TLS 1.1 or older.'
+        items = @(Reg "$PW\CurrentVersion\Internet Settings" 'SecureProtocols' 10240) })
 
     foreach ($c in $list) {
         if (-not $c.kind) { $c.kind = 'reg' }
