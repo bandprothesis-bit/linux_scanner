@@ -9,10 +9,9 @@
     Windows Servers.
 
     For each machine it copies vulnagent-local-scan.ps1,
-    vulnagent-local-harden.ps1, vulnagent-local-ai.ps1 and install-local.ps1,
-    runs the installer and starts the first scan, hardening check and AI agent
-    scan in the background. The reports
-    stay on each machine, in C:\vulnagent-local\reports.
+    vulnagent-local-harden.ps1 and install-local.ps1, runs the installer and
+    starts the first scan (with the AI agent scan) and hardening check in the
+    background. The reports stay on each machine, in C:\vulnagent-local\reports.
 
 .EXAMPLE
     .\deploy-fleet-local.ps1 -ComputerName (Get-Content .\servers.txt)
@@ -34,7 +33,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $files = @((Join-Path $PSScriptRoot 'vulnagent-local-scan.ps1'), (Join-Path $PSScriptRoot 'vulnagent-local-harden.ps1'),
-           (Join-Path $PSScriptRoot 'vulnagent-local-ai.ps1'), (Join-Path $PSScriptRoot 'install-local.ps1'))
+           (Join-Path $PSScriptRoot 'install-local.ps1'))
 foreach ($f in $files) { if (-not (Test-Path $f)) { throw "missing ${f}: run this from the windows-local folder of the repository" } }
 
 $remoteDir = 'C:\Windows\Temp\vulnagent-local-setup'
@@ -66,7 +65,6 @@ foreach ($c in ($ComputerName | Where-Object { $_.Trim() -and -not $_.Trim().Sta
             if (-not $norun) {
                 Start-ScheduledTask -TaskName 'vulnagent-local-scan'; 'first scan started'
                 if (-not $noharden) { Start-ScheduledTask -TaskName 'vulnagent-local-hardening'; 'first hardening check started' }
-                if (-not $noai) { Start-ScheduledTask -TaskName 'vulnagent-local-ai'; 'first AI agent scan started' }
             }
         }
         $out | ForEach-Object { Write-Host "   $_" }
