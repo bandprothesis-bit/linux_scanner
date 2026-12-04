@@ -223,7 +223,8 @@ On top of the Microsoft baseline, the script checks the **CIS Benchmark Level 1*
 | Server 2022, member server or DC | about 150, plus 30 for Defender |
 | Server 2025, member server or DC | about 155, plus 30 for Defender |
 | Server 2019, 2022 or 2025 not in a domain (Stand-alone benchmark) | about 125 to 140, plus 30 for Defender |
-| Server 2016, Server 2019 in a domain, Windows 11 | only the 30 Defender checks (there is no newer CIS benchmark for these here) |
+| Server 2016, Server 2019 in a domain | only the 30 Defender checks (there is no newer CIS benchmark for these here) |
+| Windows 11 | only the 30 Defender checks (the Windows 11 benchmark gives the CIS numbers of the baseline checks) |
 
 Keep in mind:
 
@@ -263,11 +264,11 @@ Each check also names the CIS Benchmark recommendations for the same setting, in
 | Server 2019 | CIS Windows Server 2019 Benchmark v2.0.0 | CIS Windows Server 2019 Stand-alone Benchmark v4.0.0 | Wazuh / CIS PDF |
 | Server 2022 | CIS Windows Server 2022 Benchmark v5.1.0 | CIS Windows Server 2022 Stand-alone Benchmark v2.0.0 | CIS PDF |
 | Server 2025 | CIS Windows Server 2025 Benchmark v2.1.1 | CIS Windows Server 2025 Stand-alone Benchmark v2.0.0 | CIS PDF |
-| Windows 11 | CIS Windows 11 Enterprise Benchmark v3.0.0 | same | Wazuh |
+| Windows 11 | CIS Windows 11 Enterprise Benchmark v5.1.1 | same | CIS PDF |
 
 Two more references are added where they apply:
 
-- **Defender:** the newer CIS server benchmarks moved all Microsoft Defender Antivirus settings into a separate benchmark. The Defender and attack surface reduction checks name their recommendation in the **CIS Microsoft Defender Antivirus Benchmark v1.0.0**, on every Windows version.
+- **Defender:** the newer CIS benchmarks, Windows 11 v5.1.1 included, moved all Microsoft Defender Antivirus settings into a separate benchmark. The Defender and attack surface reduction checks name their recommendation in the **CIS Microsoft Defender Antivirus Benchmark v1.0.0**, on every Windows version.
 - **DISA STIG:** on Server 2019 and 2022, each check also names the DISA STIG IDs for the same setting, with their category, for example `WN22-SO-000310 (CAT II)`. They come from the CIS STIG benchmarks: Server 2019 STIG V3R2 (CIS v3.0.0) and Server 2022 STIG V2R2 (CIS v2.0.0). There is no STIG mapping for Server 2025 yet.
 
 They appear in the finding, the HTML report, `hardening.json` (`cis`, `cis_defender`, `stig`) and `-List` (Defender numbers there start with `AV`). CIS numbers look like `2.3.11.7 (L1)`: the level is L1 or L2, NG (Next Generation Windows Security, needs virtualization-based security) or BL (BitLocker). On domain servers, recommendations and STIG IDs for domain controllers only or member servers only are shown only there. DefectDojo findings get the tags `cis-l1`, `cis-l2`, `cis-ng` or `cis-bl`, and `stig-cat-i`, `stig-cat-ii` or `stig-cat-iii`.
