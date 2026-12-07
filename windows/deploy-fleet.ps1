@@ -8,9 +8,9 @@
     WinRM must be enabled on the targets; it is on by default on domain-joined
     Windows Servers.
 
-    For each machine it copies vulnagent-win.ps1, vulnagent-harden.ps1,
-    vulnagent-ai.ps1 and install.ps1, runs the installer and starts the first
-    scan, hardening check and AI agent scan in the background. The API token is
+    For each machine it copies vulnagent-win.ps1, vulnagent-harden.ps1 and
+    install.ps1, runs the installer and starts the first scan (with the AI
+    agent scan) and hardening check in the background. The API token is
     asked once (or taken from $env:DD_API_TOKEN) and sent over the encrypted
     WinRM session.
 
@@ -35,7 +35,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $files = @((Join-Path $PSScriptRoot 'vulnagent-win.ps1'), (Join-Path $PSScriptRoot 'vulnagent-harden.ps1'),
-           (Join-Path $PSScriptRoot 'vulnagent-ai.ps1'), (Join-Path $PSScriptRoot 'install.ps1'))
+           (Join-Path $PSScriptRoot 'install.ps1'))
 foreach ($f in $files) { if (-not (Test-Path $f)) { throw "missing ${f}: run this from the windows folder of the repository" } }
 
 $tok = $env:DD_API_TOKEN
@@ -74,7 +74,6 @@ foreach ($c in ($ComputerName | Where-Object { $_.Trim() -and -not $_.Trim().Sta
             if (-not $norun) {
                 Start-ScheduledTask -TaskName 'vulnagent'; 'first scan started'
                 if (-not $noharden) { Start-ScheduledTask -TaskName 'vulnagent-hardening'; 'first hardening check started' }
-                if (-not $noai) { Start-ScheduledTask -TaskName 'vulnagent-ai'; 'first AI agent scan started' }
             }
         }
         $out | ForEach-Object { Write-Host "   $_" }

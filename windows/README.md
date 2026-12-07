@@ -18,7 +18,7 @@ Each run also writes a readable **HTML report** of everything it found: see [HTM
 
 A second script, **vulnagent-harden.ps1**, compares each machine with the **Microsoft security baseline** and reports every deviation to DefectDojo. It can also apply the recommended settings, with a backup and undo. See [Hardening](#hardening-microsoft-security-baseline).
 
-A third script, **vulnagent-ai.ps1**, finds the **AI agents** on each machine (coding agents, AI editors and extensions, local AI servers such as Ollama, MCP servers) and their risks: servers open to the network, API keys in plain text, agents set to run commands without asking, known vulnerabilities. See [AI agent scan](#ai-agent-scan).
+The same nightly run also finds the **AI agents** on each machine (coding agents, AI editors and extensions, local AI servers such as Ollama, MCP servers) and their risks: servers open to the network, API keys in plain text, agents set to run commands without asking, known vulnerabilities. They go to their own engagement, **ai-agents**. See [AI agent scan](#ai-agent-scan).
 
 Without DefectDojo, use [vulnagent-local](../windows-local/README.md): the same checks, with the reports kept on each machine.
 
@@ -46,10 +46,10 @@ $env:DD_API_TOKEN = '<your-api-key>'; powershell -ExecutionPolicy Bypass -File .
 
 The installer does four things:
 
-1. Copies the agent, the hardening script and the AI agent scan to `C:\Program Files\vulnagent\`.
+1. Copies the agent (which includes the AI agent scan) and the hardening script to `C:\Program Files\vulnagent\`.
 2. Writes `C:\ProgramData\vulnagent\defectdojo.json`. Only SYSTEM and Administrators can read that folder, because the file holds the key.
-3. Creates the scheduled task **vulnagent**, which runs daily at 03:30 plus up to 45 minutes of random delay, and the tasks **vulnagent-hardening** and **vulnagent-ai** at the same time. Both only check and report; they change nothing.
-4. Runs the first scan, hardening check and AI agent scan. The scan takes 2–10 minutes, mostly the Windows Update search. Then the server appears in DefectDojo under **Assets → All Assets**.
+3. Creates the scheduled task **vulnagent**, which runs daily at 03:30 plus up to 45 minutes of random delay, and the task **vulnagent-hardening** at the same time. The hardening check only checks and reports; it changes nothing. An earlier install's **vulnagent-ai** task and script are removed: the **vulnagent** task does the AI agent scan now.
+4. Runs the first scan (with the AI agent scan) and hardening check. The scan takes 2–10 minutes, mostly the Windows Update search. Then the server appears in DefectDojo under **Assets → All Assets**.
 
 Installer options:
 
@@ -61,7 +61,7 @@ Installer options:
 | `-Insecure` | Accept a self-signed HTTPS certificate on DefectDojo. Better: import your internal CA into the server's *Trusted Root Certification Authorities*. |
 | `-NoRun` | Don't run the first scan now. |
 | `-NoHardening` | Don't install the hardening script and task (removes them if they were installed before). |
-| `-NoAiScan` | Don't install the AI agent scan and its task (removes them if they were installed before). |
+| `-NoAiScan` | No AI agent scan: sets `include_ai_agents` to `false` in the config. |
 | `-Uninstall` (`-Purge`) | Remove the task and agent. Add `-Purge` to also delete the config and reports. |
 
 Running the installer again updates the agent and keeps the config.
@@ -82,23 +82,22 @@ With **Group Policy** instead: put the `windows` folder on a share that the comp
 
 | Task | Command (PowerShell as administrator) |
 |---|---|
-| Run a scan and upload now | `Start-ScheduledTask vulnagent` |
+| Run a scan and AI agent scan and upload now | `Start-ScheduledTask vulnagent` |
 | Watch the result | `Get-Content C:\ProgramData\vulnagent\vulnagent.log -Tail 30` |
-| Last run result | `Get-ScheduledTaskInfo vulnagent` (LastTaskResult 0 = OK, 2 = uploaded but part of the scan failed, 3 = failed) |
+| Last run result | `Get-ScheduledTaskInfo vulnagent` (LastTaskResult 0 = OK, 2 = part of a scan or one of the two uploads failed, 3 = failed) |
 | Scan and upload, in this window | `powershell -ExecutionPolicy Bypass -File "C:\Program Files\vulnagent\vulnagent-win.ps1"` |
 | Install missing security updates now, then scan and upload | `powershell -ExecutionPolicy Bypass -File "C:\Program Files\vulnagent\vulnagent-win.ps1" -InstallUpdates security` |
 | Scan and upload, skip the patching set in the config | `... vulnagent-win.ps1 -NoPatch` |
 | Scan without uploading | `... vulnagent-win.ps1 -DryRun -Output C:\Temp\findings.json` |
-| Scan without uploading, and open the HTML report | `... vulnagent-win.ps1 -DryRun -Html $env:TEMP\vulnagent.html; start $env:TEMP\vulnagent.html` |
+| Scan without uploading, and open the HTML report | `... vulnagent-win.ps1 -DryRun -Html $env:TEMP\vulnagent.html; start $env:TEMP\vulnagent.html` (the AI agent report goes to `vulnagent-ai.html`) |
 | HTML report of the last nightly run | `Copy-Item C:\ProgramData\vulnagent\reports\latest.html $env:TEMP; start $env:TEMP\latest.html` |
 | Full local report | `C:\ProgramData\vulnagent\reports\latest.json` (includes the list of installed programs) |
 | Hardening check and upload now | `Start-ScheduledTask vulnagent-hardening` |
 | Hardening report without uploading | `... vulnagent-harden.ps1 -DryRun -Html $env:TEMP\hardening.html; start $env:TEMP\hardening.html` |
 | Hardening: apply the safe settings | `... vulnagent-harden.ps1 -Apply safe` (see [Hardening](#hardening-microsoft-security-baseline)) |
 | Hardening log | `Get-Content C:\ProgramData\vulnagent\hardening.log -Tail 30` |
-| AI agent scan and upload now | `Start-ScheduledTask vulnagent-ai` |
-| AI agent report without uploading | `... vulnagent-ai.ps1 -DryRun -Html $env:TEMP\ai-agents.html; start $env:TEMP\ai-agents.html` |
-| AI agent scan log | `Get-Content C:\ProgramData\vulnagent\ai-agents.log -Tail 30` |
+| Only the AI agent scan and upload, in this window (about a minute) | `... vulnagent-win.ps1 -Only ai` |
+| AI agent report without uploading | `... vulnagent-win.ps1 -Only ai -DryRun -Html $env:TEMP\ai-agents.html; start $env:TEMP\ai-agents.html` |
 
 ## HTML report
 
@@ -143,7 +142,7 @@ Turn it off with `"include_outlook": false`.
 
 ## AI agent scan
 
-A third script, **vulnagent-ai.ps1** (task **vulnagent-ai**), finds the AI agents on each machine: what is installed for each user, what is running, and the risks they bring. It reports to the same DefectDojo asset, in the engagement **ai-agents**, and writes `C:\ProgramData\vulnagent\reports\ai-agents.html`.
+Each nightly run of **vulnagent-win.ps1** (task **vulnagent**) also finds the AI agents on each machine: what is installed for each user, what is running, and the risks they bring. It reports them to the same DefectDojo asset, in their own engagement **ai-agents**, and writes `C:\ProgramData\vulnagent\reports\ai-agents.html`. Turn it off with `"include_ai_agents": false` in the config, or install with `-NoAiScan`. If the AI agent part fails, the vulnerability scan is still uploaded, and the other way round.
 
 It looks in every user profile and machine-wide for:
 
@@ -180,7 +179,7 @@ Findings:
 - **Not covered.** Project folders aren't searched: an MCP config (`.mcp.json`, `.vscode\mcp.json`) or a Python virtual environment inside a project isn't found, only the user's own configs and global installs. Environment variables (`OLLAMA_HOST`) and per-user entries in the list of installed programs can only be read for users who are logged on. Docker containers aren't inspected, except that a container publishing Ollama's port 11434 is reported. Sign-in tokens the tools keep themselves (for example `.codex\auth.json`) aren't reported, because they are expected there.
 - **Reachable from the network** means listening on all or on network addresses. The Windows firewall may still block the port: the finding says so, and the fix is the same either way.
 
-Report without uploading: `powershell -ExecutionPolicy Bypass -File "C:\Program Files\vulnagent\vulnagent-ai.ps1" -DryRun -Html $env:TEMP\ai-agents.html; start $env:TEMP\ai-agents.html`
+Report without uploading, without the Windows Update search: `powershell -ExecutionPolicy Bypass -File "C:\Program Files\vulnagent\vulnagent-win.ps1" -Only ai -DryRun -Html $env:TEMP\ai-agents.html; start $env:TEMP\ai-agents.html`
 
 ## Hardening (Microsoft security baseline)
 
@@ -378,6 +377,7 @@ These checks then show as *Exception* in the report. They are not sent to Defect
 | `cis_checks` | `true` | Also check the CIS Level 1 settings outside the Microsoft baseline (`CIS-001` and up). |
 | `iis_checks` | `true` | Check the IIS settings (`IIS-01` and up), where IIS is installed. |
 | `sql_checks` | `true` | Check the SQL Server settings (`SQL-01` and up), where SQL Server is installed. |
+| `include_ai_agents` | `true` | Run the AI agent scan with each scan. `install.ps1 -NoAiScan` sets it to `false`. |
 | `ai_engagement`, `ai_test_title` | `ai-agents` | Where the AI agent findings go in each asset. |
 | `ai_inventory` | `true` | Also send every AI agent and MCP server found, as Info. |
 | `ai_osv` | `true` | Look up known vulnerabilities of the AI agents on OSV.dev. Set to `false` on machines without internet access. |
@@ -421,8 +421,8 @@ On servers that WSUS or another patch tool already manages, leave it at `none` a
 | `DefectDojo returned HTTP 401` | Wrong API key in the config. |
 | `cannot reach DefectDojo` | Firewall: the server needs TCP 8443 (or the port in your URL) to the DefectDojo server. |
 | `winget upgrade failed` | winget can't open its source as SYSTEM, which is common on Windows Server 2019. Set `include_winget` to `false`. |
-| `ai-agents.log`: `OSV.dev: ...` | No internet access to `api.osv.dev`. The rest of the AI agent scan is complete; set `ai_osv` to `false` on machines that are always offline. |
-| `ai-agents.log`: `<tool> config <file>: cannot read` | That config file isn't valid JSON (the tool would fail to read it too). The other configs are still checked. |
+| `vulnagent.log`: `OSV.dev: ...` | No internet access to `api.osv.dev`. The rest of the AI agent scan is complete; set `ai_osv` to `false` on machines that are always offline. |
+| `vulnagent.log`: `<tool> config <file>: cannot read` | That config file isn't valid JSON (the tool would fail to read it too). The other configs are still checked. |
 | `hardening.log`: `X still fails after the change (a Group Policy may set it back)` | A domain GPO sets this setting to another value. Change it in the GPO, or add the check to `hardening_exclude`. |
 | `hardening.log`: `the audit policy could not be read` | `auditpol.exe` failed. Run the script as administrator or SYSTEM. |
 | Defender checks missing from the hardening report | Defender is not the active antivirus (passive mode, or another antivirus). Check `DEF-01`. |
