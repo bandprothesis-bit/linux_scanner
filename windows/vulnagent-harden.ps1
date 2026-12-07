@@ -9,7 +9,7 @@
 
       * Windows Server 2025 (v2602), Member Server profile, for servers,
       * the Domain Controller profile of the same baseline for DCs,
-      * Windows 11 v25H2 for workstations,
+      * Windows 11 v26H2 for workstations,
 
     plus Microsoft's TLS, PowerShell 2.0 and Print Spooler guidance. Settings
     that need a newer Windows than the machine runs are skipped.
@@ -231,16 +231,16 @@ function Get-HostInfo {
 function Get-BaselineName($H) {
     if ($H.dc) { return 'Microsoft security baseline Windows Server 2025 v2602 (Domain Controller)' }
     if ($H.server) { return 'Microsoft security baseline Windows Server 2025 v2602 (Member Server)' }
-    'Microsoft security baseline Windows 11 v25H2'
+    'Microsoft security baseline Windows 11 v26H2'
 }
 
 # CIS Benchmark recommendations and DISA STIG IDs that cover the same setting as each check.
 # Read from the CIS benchmark PDFs: Server 2019 Stand-alone v4.0.0, Server 2022 v5.1.0 and
-# Stand-alone v2.0.0, Server 2025 v2.1.1 and Stand-alone v2.0.0, Defender Antivirus v1.0.0, and
-# the CIS STIG benchmarks for Server 2019 (v3.0.0) and 2022 (v2.0.0) for the STIG IDs. Server 2016,
-# Server 2019 in a domain and Windows 11 come from the Wazuh CIS policies (github.com/wazuh/wazuh,
-# ruleset/sca/windows). The value a check wants is the Microsoft one; $CisNotes says where CIS
-# asks for another value.
+# Stand-alone v2.0.0, Server 2025 v2.1.1 and Stand-alone v2.0.0, Windows 11 Enterprise v5.1.1,
+# Defender Antivirus v1.0.0, and the CIS STIG benchmarks for Server 2019 (v3.0.0) and 2022 (v2.0.0)
+# for the STIG IDs. Server 2016 and Server 2019 in a domain come from the Wazuh CIS policies
+# (github.com/wazuh/wazuh, ruleset/sca/windows). The value a check wants is the Microsoft one;
+# $CisNotes says where CIS asks for another value.
 # Cells: CIS level L1 unless marked /L2, /NG (next generation, needs VBS) or /BL (BitLocker);
 # STIG IDs carry their category: /I, /II, /III. !dc and !ms: only on domain controllers / only on
 # the other servers. '=' is the same as the column to the left. Columns, in this order:
@@ -253,42 +253,42 @@ $CisBenchmarks = [ordered]@{
     ws2022sa = 'CIS Microsoft Windows Server 2022 Stand-alone Benchmark v2.0.0'
     ws2025   = 'CIS Microsoft Windows Server 2025 Benchmark v2.1.1'
     ws2025sa = 'CIS Microsoft Windows Server 2025 Stand-alone Benchmark v2.0.0'
-    win11    = 'CIS Microsoft Windows 11 Enterprise Benchmark v3.0.0'
+    win11    = 'CIS Microsoft Windows 11 Enterprise Benchmark v5.1.1'
     defender = 'CIS Microsoft Defender Antivirus Benchmark v1.0.0'
     stig2019 = 'DISA STIG Windows Server 2019 V3R2 (CIS Windows Server 2019 STIG Benchmark v3.0.0)'
     stig2022 = 'DISA STIG Windows Server 2022 V2R2 (CIS Windows Server 2022 STIG Benchmark v2.0.0)'
 }
 $CisTable = @'
 # check ws2016 ws2019 ws2019sa ws2022 ws2022sa ws2025 ws2025sa win11 defender stig2019 stig2022
-SMB-01  18.4.4 = 18.4.3 = 18.4.2 18.4.3 18.4.2 18.4.4 - WN19-00-000390/II WN22-00-000390/II
-SMB-02  18.4.3 = 18.4.2 = 18.4.1 18.4.2 18.4.1 18.4.3 - WN19-00-000400/II WN22-00-000400/II
+SMB-01  18.4.4 = 18.4.3 = 18.4.2 18.4.3 18.4.2 18.4.3 - WN19-00-000390/II WN22-00-000390/II
+SMB-02  18.4.3 = 18.4.2 = 18.4.1 18.4.2 18.4.1 18.4.2 - WN19-00-000400/II WN22-00-000400/II
 SMB-03  - 2.3.9.2 = = = = = = - WN19-SO-000190/II WN22-SO-000190/II
 SMB-04  2.3.8.1,2.3.9.2 2.3.8.1 = = = = = = - WN19-SO-000160/II WN22-SO-000160/II
-SMB-05  2.3.8.3 = 2.3.8.2 = = = = 2.3.8.3 - WN19-SO-000180/II WN22-SO-000180/II
-SMB-06  18.6.8.1 = = = = 18.6.8.4 = 18.6.8.1 - WN19-CC-000070/II WN22-CC-000070/II
+SMB-05  2.3.8.3 = 2.3.8.2 = = = = = - WN19-SO-000180/II WN22-SO-000180/II
+SMB-06  18.6.8.1 = = = = 18.6.8.4 = = - WN19-CC-000070/II WN22-CC-000070/II
 SMB-07  2.3.10.10 = 2.3.10.9 2.3.10.10 2.3.10.9 2.3.10.10 2.3.10.9 = - WN19-SO-000250/I WN22-SO-000250/II
-SMB-08  - - - 18.6.7.1 = 18.6.7.6,18.6.8.6 = - - - -
-SMB-09  - - - - - 18.6.7.4,18.6.7.7 = - - - -
-SMB-10  - - - - - 18.6.7.1,18.6.7.2,18.6.7.3,18.6.8.1,18.6.8.2,18.6.8.3 = - - - -
-SMB-11  - - - - - 18.6.7.5,18.6.8.5 = - - - -
-NET-01  18.6.4.2 = 18.6.4.4 = - 18.6.4.4 - 18.6.4.3 - - -
+SMB-08  - - - 18.6.7.1 = 18.6.7.6,18.6.8.6 = = - - -
+SMB-09  - - - - - 18.6.7.4,18.6.7.7 = = - - -
+SMB-10  - - - - - 18.6.7.1,18.6.7.2,18.6.7.3,18.6.8.1,18.6.8.2,18.6.8.3 = = - - -
+SMB-11  - - - - - 18.6.7.5,18.6.8.5 = = - - -
+NET-01  18.6.4.2 = 18.6.4.4 = - 18.6.4.4 - 18.6.4.4 - - -
 NET-02  18.6.4.1 = 18.6.4.2 = - 18.6.4.2 - 18.6.4.2 - - -
-NET-03  18.4.7 18.4.6 18.4.7 18.4.6 18.4.5 18.4.6 18.4.5 18.4.7 - - -
+NET-03  18.4.7 18.4.6 18.4.7 18.4.6 18.4.5 18.4.6 18.4.5 18.4.6 - - -
 NET-04  18.5.6 = = = = = = 18.5.7 - WN19-CC-000060/III WN22-CC-000060/II
 NET-05  18.5.2,18.5.3 = = = = = = = - WN19-CC-000030/III,WN19-CC-000040/III WN22-CC-000030/II,WN22-CC-000040/II
 NET-06  18.5.4 = = = = = = 18.5.5 - WN19-CC-000050/III WN22-CC-000050/II
 NET-07  18.6.14.1 - 18.6.14.1 = = = = = - WN19-CC-000080/II WN22-CC-000080/II
 NET-08  2.3.11.8 = = = = = = = - WN19-SO-000320/II WN22-SO-000320/II
-NET-09  18.9.35.2/L2!ms = 18.9.38.2/L2 18.9.38.2/L2!ms 18.9.38.2/L2 18.9.38.2/L2!ms 18.9.38.2/L2 18.9.36.2 - WN19-MS-000040/II!ms WN22-MS-000040/II!ms
-LSA-01  18.4.8 18.4.7 18.4.8 - - - - 18.4.8 - WN19-CC-000020/II WN22-CC-000020/II
-LSA-02  2.3.11.5 = = = = - - 2.3.11.5 - WN19-SO-000300/I WN22-SO-000300/I
-LSA-03  2.3.11.7 = = = = 2.3.11.6 = 2.3.11.7 - WN19-SO-000310/I WN22-SO-000310/II
+NET-09  18.9.35.2/L2!ms = 18.9.38.2/L2 18.9.38.2/L2!ms 18.9.38.2/L2 18.9.38.2/L2!ms 18.9.38.2/L2 18.9.38.2 - WN19-MS-000040/II!ms WN22-MS-000040/II!ms
+LSA-01  18.4.8 18.4.7 18.4.8 - - - - 18.4.7 - WN19-CC-000020/II WN22-CC-000020/II
+LSA-02  2.3.11.5 = = = = - - - - WN19-SO-000300/I WN22-SO-000300/I
+LSA-03  2.3.11.7 = = = = 2.3.11.6 = = - WN19-SO-000310/I WN22-SO-000310/II
 LSA-04  2.3.11.9,2.3.11.10 = = = = = = = - WN19-SO-000330/II,WN19-SO-000340/II WN22-SO-000330/II,WN22-SO-000340/II
 LSA-05  2.3.10.2!ms,2.3.10.3!ms = 2.3.10.2,2.3.10.3 2.3.10.2!ms,2.3.10.3!ms 2.3.10.2,2.3.10.3 2.3.10.2!ms,2.3.10.3!ms 2.3.10.2,2.3.10.3 = - WN19-SO-000220/I,WN19-SO-000230/I WN22-SO-000220/I,WN22-SO-000230/I
 LSA-06  2.3.10.11!ms = 2.3.10.10 2.3.10.11!ms 2.3.10.10 2.3.10.11!ms 2.3.10.10 = - WN19-MS-000060/II!ms WN22-MS-000060/II!ms
 LSA-07  2.3.11.2 = = = = = = = - WN19-SO-000270/II WN22-SO-000270/II
-LSA-08  2.3.1.3 = 2.3.1.2 = = = = 2.3.1.3 - WN19-SO-000020/I WN22-SO-000020/II
-LSA-09  18.4.6 18.9.25.1/NG 18.4.6 18.9.27.2/NG 18.9.27.1/NG 18.9.27.2/NG 18.9.27.1/NG 18.9.26.2 - - -
+LSA-08  2.3.1.3 = 2.3.1.2 = = = = = - WN19-SO-000020/I WN22-SO-000020/II
+LSA-09  18.4.6 18.9.25.1/NG 18.4.6 18.9.27.2/NG 18.9.27.1/NG 18.9.27.2/NG 18.9.27.1/NG 18.9.27.2 - - -
 LSA-10  18.9.4.2 = = = = = = = - WN19-CC-000100/II WN22-CC-000100/II
 LSA-11  18.9.4.1 = = = = = = = - - -
 LSA-12  - - 2.3.11.11,2.3.11.12 2.3.11.11,2.3.11.13 2.3.11.11,2.3.11.12 2.3.11.11,2.3.11.13 2.3.11.11,2.3.11.12 = - - -
@@ -299,6 +299,8 @@ UAC-03  2.3.17.3 = = = = = = = - WN19-SO-000410/II WN22-SO-000410/II
 UAC-04  2.3.17.1 = = = = = = = - WN19-SO-000380/II WN22-SO-000380/II
 UAC-05  2.3.17.4,2.3.17.5,2.3.17.8 = = = = = = = - WN19-SO-000420/II,WN19-SO-000430/II,WN19-SO-000450/II WN22-SO-000420/II,WN22-SO-000430/II,WN22-SO-000450/II
 UAC-06  18.4.1!ms = 18.4.1 18.4.1!ms - 18.4.1!ms - 18.4.1 - WN19-MS-000020/II!ms WN22-MS-000020/II!ms
+UAC-07  - - - - - - - - - - -
+UAC-08  - - - - - - - - - - -
 ACC-01  1.1.4 = = = = = = = - WN19-AC-000070/II WN22-AC-000070/II
 ACC-02  1.1.5 = = = = = = = - WN19-AC-000080/II WN22-AC-000080/II
 ACC-03  1.1.1 - 1.1.1 = = = = = - WN19-AC-000040/II WN22-AC-000040/II
@@ -306,28 +308,28 @@ ACC-04  1.1.6 = = 1.1.7 = = = = - WN19-AC-000090/I WN22-AC-000090/I
 ACC-05  1.2.2 = = = = = = = - WN19-AC-000020/II WN22-AC-000020/II
 ACC-06  1.2.1,1.2.4 = = = = = = = - WN19-AC-000010/II,WN19-AC-000030/II WN22-AC-000010/II,WN22-AC-000030/II
 ACC-07  1.2.3 = = 1.2.3!ms 1.2.3 1.2.3!ms 1.2.3 = - - -
-ACC-08  2.3.1.2!ms = 2.3.1.1 2.3.1.1!ms 2.3.1.1 2.3.1.1!ms 2.3.1.1 2.3.1.2 - WN19-SO-000010/II WN22-SO-000010/II
+ACC-08  2.3.1.2!ms = 2.3.1.1 2.3.1.1!ms 2.3.1.1 2.3.1.1!ms 2.3.1.1 = - WN19-SO-000010/II WN22-SO-000010/II
 ACC-09  2.3.10.1 = = = = = = = - WN19-SO-000210/I WN22-SO-000210/II
-ACC-10  2.3.7.3 = = = = = = 2.3.7.4 - WN19-SO-000120/II WN22-SO-000120/II
-ACC-11  18.10.82.1 = 18.10.83.1 18.10.83.2 = = = 18.10.81.2 - WN19-CC-000450/II WN22-CC-000450/II
+ACC-10  2.3.7.3 = = = = = = = - WN19-SO-000120/II WN22-SO-000120/II
+ACC-11  18.10.82.1 = 18.10.83.1 18.10.83.2 = = = = - WN19-CC-000450/II WN22-CC-000450/II
 ACC-12  - - - - - - - - - - -
-ACC-13  18.3.3!ms = - 18.9.26.1!ms - 18.9.26.1!ms - 18.9.25.1 - - -
-ACC-14  2.3.7.9 = = = 2.3.7.7 2.3.7.9 2.3.7.7 2.3.7.9 - WN19-SO-000150/II WN22-SO-000150/II
+ACC-13  18.3.3!ms = - 18.9.26.1!ms - 18.9.26.1!ms - 18.9.26.1 - - -
+ACC-14  2.3.7.9 = = = 2.3.7.7 2.3.7.9 2.3.7.7 2.3.7.8 - WN19-SO-000150/II WN22-SO-000150/II
 URA-01  2.2.4 = 2.2.3 2.2.4 2.2.3 2.2.4 2.2.3 = - WN19-UR-000020/I WN22-UR-000020/I
-URA-02  2.2.14 = 2.2.10 2.2.14 2.2.10 2.2.14 2.2.10 2.2.11 - WN19-UR-000060/I WN22-UR-000060/II
+URA-02  2.2.14 = 2.2.10 2.2.14 2.2.10 2.2.14 2.2.10 = - WN19-UR-000060/I WN22-UR-000060/II
 URA-03  2.2.1 = = = = = = = - WN19-UR-000010/II WN22-UR-000010/II
-URA-04  2.2.19 = 2.2.14 2.2.19 2.2.14 2.2.19 2.2.14 2.2.15 - WN19-UR-000090/I WN22-UR-000100/I
-URA-05  2.2.34 = 2.2.25 2.2.34 2.2.25 2.2.34 2.2.25 2.2.26 - WN19-UR-000150/II WN22-UR-000150/II
-URA-06  2.2.48 = 2.2.36 2.2.48 2.2.36 2.2.48 2.2.36 2.2.39 - WN19-UR-000220/II WN22-UR-000220/II
-URA-07  2.2.38!ms = 2.2.27 2.2.37!dc,2.2.38!ms 2.2.27 2.2.37!dc,2.2.38!ms 2.2.27 2.2.30 - WN19-UR-000170/II!dc,WN19-UR-000170/II!ms WN22-UR-000170/II!dc,WN22-UR-000170/II!ms
+URA-04  2.2.19 = 2.2.14 2.2.19 2.2.14 2.2.19 2.2.14 = - WN19-UR-000090/I WN22-UR-000100/I
+URA-05  2.2.34 = 2.2.25 2.2.34 2.2.25 2.2.34 2.2.25 = - WN19-UR-000150/II WN22-UR-000150/II
+URA-06  2.2.48 = 2.2.36 2.2.48 2.2.36 2.2.48 2.2.36 2.2.38 - WN19-UR-000220/II WN22-UR-000220/II
+URA-07  2.2.38!ms = 2.2.27 2.2.37!dc,2.2.38!ms 2.2.27 2.2.37!dc,2.2.38!ms 2.2.27 2.2.29 - WN19-UR-000170/II!dc,WN19-UR-000170/II!ms WN22-UR-000170/II!dc,WN22-UR-000170/II!ms
 URA-08  2.2.10 = 2.2.7 2.2.11 2.2.7 2.2.11 2.2.7 = - WN19-UR-000040/II WN22-UR-000040/II
-URA-09  2.2.45 = 2.2.34 2.2.45 2.2.34 2.2.45 2.2.34 2.2.37 - WN19-UR-000210/II WN22-UR-000210/II
-URA-10  2.2.40 = 2.2.29 2.2.40 2.2.29 2.2.40 2.2.29 2.2.32 - WN19-UR-000180/II WN22-UR-000180/II
-URA-11  2.2.35 = 2.2.26 2.2.35 2.2.26 2.2.35 2.2.26 2.2.27 - WN19-UR-000160/II WN22-UR-000160/II
-URA-12  2.2.16 = 2.2.12 2.2.16 2.2.12 2.2.16 2.2.12 2.2.13 - WN19-UR-000080/II WN22-UR-000080/II
-URA-13  2.2.27!dc,2.2.28!ms = 2.2.20 2.2.27!dc,2.2.28!ms 2.2.20 2.2.27!dc,2.2.28!ms 2.2.20 2.2.21 - WN19-DC-000420/II!dc,WN19-MS-000130/II!ms WN22-DC-000420/II!dc,WN22-MS-000130/II!ms
-URA-14  2.2.20!dc,2.2.21!ms = 2.2.15 2.2.20!dc,2.2.21!ms 2.2.15 2.2.20!dc,2.2.21!ms 2.2.15 2.2.16 - WN19-DC-000370/II!dc,WN19-MS-000080/II!ms WN22-DC-000370/II!dc,WN22-MS-000080/II!ms
-URA-15  2.2.25!dc,2.2.26!ms = 2.2.19 2.2.25!dc,2.2.26!ms 2.2.19 2.2.25!dc,2.2.26!ms 2.2.19 2.2.20 - WN19-MS-000120/II!ms WN22-DC-000410/II!dc,WN22-MS-000120/II!ms
+URA-09  2.2.45 = 2.2.34 2.2.45 2.2.34 2.2.45 2.2.34 2.2.36 - WN19-UR-000210/II WN22-UR-000210/II
+URA-10  2.2.40 = 2.2.29 2.2.40 2.2.29 2.2.40 2.2.29 2.2.31 - WN19-UR-000180/II WN22-UR-000180/II
+URA-11  2.2.35 = 2.2.26 2.2.35 2.2.26 2.2.35 2.2.26 = - WN19-UR-000160/II WN22-UR-000160/II
+URA-12  2.2.16 = 2.2.12 2.2.16 2.2.12 2.2.16 2.2.12 = - WN19-UR-000080/II WN22-UR-000080/II
+URA-13  2.2.27!dc,2.2.28!ms = 2.2.20 2.2.27!dc,2.2.28!ms 2.2.20 2.2.27!dc,2.2.28!ms 2.2.20 = - WN19-DC-000420/II!dc,WN19-MS-000130/II!ms WN22-DC-000420/II!dc,WN22-MS-000130/II!ms
+URA-14  2.2.20!dc,2.2.21!ms = 2.2.15 2.2.20!dc,2.2.21!ms 2.2.15 2.2.20!dc,2.2.21!ms 2.2.15 = - WN19-DC-000370/II!dc,WN19-MS-000080/II!ms WN22-DC-000370/II!dc,WN22-MS-000080/II!ms
+URA-15  2.2.25!dc,2.2.26!ms = 2.2.19 2.2.25!dc,2.2.26!ms 2.2.19 2.2.25!dc,2.2.26!ms 2.2.19 = - WN19-MS-000120/II!ms WN22-DC-000410/II!dc,WN22-MS-000120/II!ms
 URA-16  2.2.2!dc,2.2.3!ms = 2.2.2 2.2.2!dc,2.2.3!ms 2.2.2 2.2.2!dc,2.2.3!ms 2.2.2 = - WN19-DC-000340/II!dc,WN19-MS-000070/II!ms WN22-DC-000340/II!dc,WN22-MS-000070/II!ms
 URA-17  2.2.7 = 2.2.5 2.2.7!dc,2.2.8!ms 2.2.5 2.2.7!dc,2.2.8!ms 2.2.5 = - - WN22-UR-000030/II
 AUD-01  17.1.1 = = = = = = = - WN19-AU-000070/II WN22-AU-000070/II
@@ -356,72 +358,74 @@ AUD-23  17.9.5 = = = = = = = - WN19-AU-000380/II WN22-AU-000380/II
 AUD-24  17.7.3 = = = = = = = - WN19-AU-000290/II WN22-AU-000290/II
 AUD-40  2.3.2.1 2.3.1.5 2.3.2.1 = = = = = - WN19-SO-000050/II WN22-SO-000050/II
 AUD-41  18.9.3.1 = = = = = = = - WN19-CC-000090/II WN22-CC-000090/II
-AUD-42  18.10.87.1 = 18.10.88.1/L2 = = = = 18.10.86.1/L2 - WN19-CC-000460/II WN22-CC-000460/II
-AUD-43  18.10.26.1.2,18.10.26.2.2,18.10.26.3.2,18.10.26.4.2 = = = = = = 18.10.25.1.2,18.10.25.2.2,18.10.25.3.2,18.10.25.4.2 - WN19-CC-000270/II,WN19-CC-000280/II,WN19-CC-000290/II WN22-CC-000270/II,WN22-CC-000280/II,WN22-CC-000290/II
-DEF-01  18.10.43.17 = - - - - - 18.10.42.17 - - -
-DEF-02  18.10.43.10.2 = - - - - - 18.10.42.10.2 1.10.5 - -
-DEF-03  18.10.43.10.3 = - - - - - 18.10.42.10.3 1.10.6 - -
-DEF-04  18.10.43.10.1 = - - - - - 18.10.42.10.1 1.10.4 - -
-DEF-05  18.10.43.10.4 = - - - - - 18.10.42.10.4 1.10.8 - -
-DEF-06  18.10.43.5.2/L2 = - - - - - 18.10.42.5.2/L2 1.5.3 - -
+AUD-42  18.10.87.1 = 18.10.88.1/L2 = = = = = - WN19-CC-000460/II WN22-CC-000460/II
+AUD-43  18.10.26.1.2,18.10.26.2.2,18.10.26.3.2,18.10.26.4.2 = = = = = = = - WN19-CC-000270/II,WN19-CC-000280/II,WN19-CC-000290/II WN22-CC-000270/II,WN22-CC-000280/II,WN22-CC-000290/II
+DEF-01  18.10.43.17 = - - - - - - - - -
+DEF-02  18.10.43.10.2 = - - - - - - 1.10.5 - -
+DEF-03  18.10.43.10.3 = - - - - - - 1.10.6 - -
+DEF-04  18.10.43.10.1 = - - - - - - 1.10.4 - -
+DEF-05  18.10.43.10.4 = - - - - - - 1.10.8 - -
+DEF-06  18.10.43.5.2/L2 = - - - - - - 1.5.3 - -
 DEF-07  - - - - - - - - 1.5.2 - -
 DEF-08  - - - - - - - - 1.5.4 - -
 DEF-09  - - - - - - - - 1.7.2 - -
-DEF-10  18.10.43.16 = - - - - - 18.10.42.16 1.16 - -
-DEF-11  18.10.43.13.1 = - - - - - 18.10.42.13.2 1.13.5 - -
-DEF-12  18.10.43.6.3.1 = - - - - - 18.10.42.6.3.1 1.6.3.1 - -
-DEF-21  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.5 - -
+DEF-10  18.10.43.16 = - - - - - - 1.16 - -
+DEF-11  18.10.43.13.1 = - - - - - - 1.13.5 - -
+DEF-12  18.10.43.6.3.1 = - - - - - - 1.6.3.1 - -
+DEF-21  18.10.43.6.1.2 = - - - - - - 1.6.1.5 - -
 DEF-22  - - - - - - - - 1.6.1.2 - -
 DEF-23  - - - - - - - - 1.6.1.17 - -
 DEF-24  - - - - - - - - 1.6.1.13 - -
-DEF-25  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.8 - -
-DEF-26  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.9 - -
-DEF-27  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.15 - -
+DEF-25  18.10.43.6.1.2 = - - - - - - 1.6.1.8 - -
+DEF-26  18.10.43.6.1.2 = - - - - - - 1.6.1.9 - -
+DEF-27  18.10.43.6.1.2 = - - - - - - 1.6.1.15 - -
 DEF-28  - - - - - - - - - - -
-DEF-29  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.6 - -
-DEF-30  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.4 - -
-DEF-31  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.10 - -
-DEF-32  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.11 - -
-DEF-33  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.16 - -
-DEF-34  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.12 - -
-DEF-35  18.10.43.6.1.2 = - - - - - 18.10.42.6.1.2 1.6.1.3 - -
+DEF-29  18.10.43.6.1.2 = - - - - - - 1.6.1.6 - -
+DEF-30  18.10.43.6.1.2 = - - - - - - 1.6.1.4 - -
+DEF-31  18.10.43.6.1.2 = - - - - - - 1.6.1.10 - -
+DEF-32  18.10.43.6.1.2 = - - - - - - 1.6.1.11 - -
+DEF-33  18.10.43.6.1.2 = - - - - - - 1.6.1.16 - -
+DEF-34  18.10.43.6.1.2 = - - - - - - 1.6.1.12 - -
+DEF-35  18.10.43.6.1.2 = - - - - - - 1.6.1.3 - -
 DEF-36  - - - - - - - - - - -
 FW-01   9.1.1,9.1.2 = = = - 9.1.1,9.1.2 - 9.1.1,9.1.2 - WNFWA-000001/II,WNFWA-000004/I =
 FW-02   9.2.1,9.2.2 = = = = = = = - WNFWA-000002/II,WNFWA-000012/I =
 FW-03   9.3.1,9.3.2 = = = = = = = - WNFWA-000003/II,WNFWA-000020/I =
 FW-04   9.1.7,9.1.8,9.2.7,9.2.8,9.3.9,9.3.10 = 9.1.6,9.1.7,9.2.6,9.2.7,9.3.8,9.3.9 = 9.2.6,9.2.7,9.3.6,9.3.7 9.1.6,9.1.7,9.2.6,9.2.7,9.3.8,9.3.9 9.2.6,9.2.7,9.3.6,9.3.7 9.1.6,9.1.7,9.2.6,9.2.7,9.3.8,9.3.9 - WNFWA-000010/III,WNFWA-000011/II,WNFWA-000018/III,WNFWA-000019/III,WNFWA-000028/III,WNFWA-000029/III =
-RDP-01  18.10.57.3.9.4 = = = = = = 18.10.56.3.9.4 - - -
-RDP-02  18.10.57.3.9.2,18.10.57.3.9.5 = = = = = = 18.10.56.3.9.2,18.10.56.3.9.5 - WN19-CC-000370/II,WN19-CC-000380/II WN22-CC-000370/II,WN22-CC-000380/II
-RDP-03  18.10.57.2.2 = = = = = = 18.10.56.2.3 - WN19-CC-000340/II WN22-CC-000340/II
-RDP-04  18.10.57.3.9.1 = = = = = = 18.10.56.3.9.1 - WN19-CC-000360/II WN22-CC-000360/II
-RDP-05  18.10.57.3.3.2 = = 18.10.57.3.3.3 = = = 18.10.56.3.3.3 - WN19-CC-000350/II WN22-CC-000350/II
-RDP-06  18.9.34.2 = 18.9.37.2 = = = = 18.9.35.2 - - -
-WRM-01  18.10.89.2.1,18.10.89.2.3 = 18.10.90.2.1,18.10.90.2.3 = = = = 18.10.88.2.1,18.10.88.2.3 - WN19-CC-000500/I,WN19-CC-000510/II WN22-CC-000500/I,WN22-CC-000510/II
-WRM-02  18.10.89.1.1,18.10.89.1.2,18.10.89.1.3 = 18.10.90.1.1,18.10.90.1.2,18.10.90.1.3 = = = = 18.10.88.1.1,18.10.88.1.2,18.10.88.1.3 - WN19-CC-000470/I,WN19-CC-000480/II,WN19-CC-000490/II WN22-CC-000470/I,WN22-CC-000480/II,WN22-CC-000490/II
-WRM-03  18.10.89.2.4 = 18.10.90.2.4 = = = = 18.10.88.2.4 - WN19-CC-000520/II WN22-CC-000520/II
-SYS-01  18.10.7.1,18.10.7.2,18.10.7.3 = 18.10.8.1,18.10.8.2,18.10.8.3 = = = = 18.10.7.1,18.10.7.2,18.10.7.3 - WN19-CC-000210/I,WN19-CC-000220/I,WN19-CC-000230/I WN22-CC-000210/I,WN22-CC-000220/I,WN22-CC-000230/I
-SYS-02  18.10.81.1,18.10.81.2 = 18.10.82.1,18.10.82.2 = = = = 18.10.80.1,18.10.80.2 - WN19-CC-000420/II,WN19-CC-000430/I WN22-CC-000420/II,WN22-CC-000430/I
-SYS-03  18.4.5 = = = 18.4.4 18.4.5 18.4.4 18.4.6 - - -
+RDP-01  18.10.57.3.9.4 = = = = = = = - - -
+RDP-02  18.10.57.3.9.2,18.10.57.3.9.5 = = = = = = = - WN19-CC-000370/II,WN19-CC-000380/II WN22-CC-000370/II,WN22-CC-000380/II
+RDP-03  18.10.57.2.2 = = = = = = 18.10.57.2.3 - WN19-CC-000340/II WN22-CC-000340/II
+RDP-04  18.10.57.3.9.1 = = = = = = = - WN19-CC-000360/II WN22-CC-000360/II
+RDP-05  18.10.57.3.3.2 = = 18.10.57.3.3.3 = = = = - WN19-CC-000350/II WN22-CC-000350/II
+RDP-06  18.9.34.2 = 18.9.37.2 = = = = = - - -
+WRM-01  18.10.89.2.1,18.10.89.2.3 = 18.10.90.2.1,18.10.90.2.3 = = = = = - WN19-CC-000500/I,WN19-CC-000510/II WN22-CC-000500/I,WN22-CC-000510/II
+WRM-02  18.10.89.1.1,18.10.89.1.2,18.10.89.1.3 = 18.10.90.1.1,18.10.90.1.2,18.10.90.1.3 = = = = = - WN19-CC-000470/I,WN19-CC-000480/II,WN19-CC-000490/II WN22-CC-000470/I,WN22-CC-000480/II,WN22-CC-000490/II
+WRM-03  18.10.89.2.4 = 18.10.90.2.4 = = = = = - WN19-CC-000520/II WN22-CC-000520/II
+SYS-01  18.10.7.1,18.10.7.2,18.10.7.3 = 18.10.8.1,18.10.8.2,18.10.8.3 = = = = = - WN19-CC-000210/I,WN19-CC-000220/I,WN19-CC-000230/I WN22-CC-000210/I,WN22-CC-000220/I,WN22-CC-000230/I
+SYS-02  18.10.81.1,18.10.81.2 = 18.10.82.1,18.10.82.2 = = = = = - WN19-CC-000420/II,WN19-CC-000430/I WN22-CC-000420/II,WN22-CC-000430/I
+SYS-03  18.4.5 = = = 18.4.4 18.4.5 18.4.4 18.4.5 - - -
 SYS-04  18.9.13.1 = = = = = = = - WN19-CC-000130/II WN22-CC-000130/II
 SYS-05  2.3.15.2 = = = = = = = - WN19-SO-000370/III WN22-SO-000370/II
 SYS-06  - 18.9.24.1 = = = = = 18.9.24.1/BL - - -
-SYS-07  18.10.76.2.1 = 18.10.77.2.1 = = = = 18.10.75.2.1 - WN19-CC-000300/II WN22-CC-000300/II
-SYS-08  - - 18.10.29.2 = = = = - - - -
-SYS-09  - - - - - - - - - - -
-SYS-10  18.10.59.3 = = = = = = 18.10.58.5 - WN19-CC-000410/II WN22-CC-000410/II
-SYS-11  18.9.27.4!ms = 18.9.29.4 18.9.29.4!ms - 18.9.29.4!ms - 18.9.28.4 - WN19-MS-000030/II!ms WN22-MS-000030/II!ms
-SYS-12  18.7.8 = 18.7.9 = = 18.7.10 = 18.7.8 - - -
-SYS-13  18.4.2 = 18.7.8 = = = = 18.4.2 - - -
-SYS-14  18.9.19.2,18.9.19.3 = - - - - - 18.9.19.2,18.9.19.3 - WN19-CC-000140/II WN22-CC-000140/II
+SYS-07  18.10.76.2.1 = 18.10.77.2.1 = = = = = - WN19-CC-000300/II WN22-CC-000300/II
+SYS-08  - - 18.10.29.2 = = = = = - - -
+SYS-09  - - - - - - - 18.9.54 - - -
+SYS-10  18.10.59.3 = = = = = = 18.10.59.5 - WN19-CC-000410/II WN22-CC-000410/II
+SYS-11  18.9.27.4!ms = 18.9.29.4 18.9.29.4!ms - 18.9.29.4!ms - 18.9.29.4 - WN19-MS-000030/II!ms WN22-MS-000030/II!ms
+SYS-12  18.7.8 = 18.7.9 = = 18.7.10 = = - - -
+SYS-13  18.4.2 = 18.7.8 = = = = = - - -
+SYS-14  18.9.19.2,18.9.19.3 = - - - - - - - WN19-CC-000140/II WN22-CC-000140/II
 SYS-15  5.1!dc = - 5.1!dc - 5.1!dc - - - - -
 SYS-16  5.2/L2!ms = - 5.2/L2!ms - 5.2/L2!ms - - - - -
 SYS-17  - - - - - - - - - - -
 SYS-18  - - - - - - - - - - -
 SYS-19  - - - - - - - - - - -
+SYS-20  - - - - - - - - - - -
 TLS-01  - - - - - - - - - - -
 TLS-02  - - - - - - - - - - -
 TLS-03  - - - - - - - - - - -
 TLS-04  - - - - - - - - - - -
+TLS-05  - - - - - - - - - - -
 AUD-25  17.1.2!dc = - 17.1.2!dc - 17.1.2!dc - - - - -
 AUD-26  17.1.3!dc = - 17.1.3!dc - 17.1.3!dc - - - - -
 AUD-27  17.2.2!dc = - 17.2.2!dc - 17.2.2!dc - - - WN19-DC-000230/II!dc WN22-DC-000230/II!dc
@@ -1798,6 +1802,17 @@ function Get-Catalog($H) {
         ms = 'MS Security Guide: Apply UAC restrictions to local accounts on network logons = Enabled'
         impact = 'Remote administration with a local account (not a domain account) gets only standard rights.'
         items = @(Reg $SysP 'LocalAccountTokenFilterPolicy' 0 -Default 0) })
+    $list.Add(@{ id = 'UAC-07'; area = 'Accounts'; sev = 'Medium'; fix = 'review'; reboot = $true; scope = @('client'); minBuild = 26100
+        title = 'Turn on Administrator protection'
+        why = 'Each elevation gets a separate, temporary administrator token after Windows Hello or password confirmation, so malware in the user''s session cannot quietly reuse administrator rights (UAC bypasses, token theft).'
+        ms = 'User Account Control: Configure type of Admin Approval Mode = Admin Approval Mode with Administrator protection'
+        impact = 'Every elevation asks for Windows Hello or the password. Elevated programs run under a hidden administrator account, so they do not see the user''s mapped drives or per-user settings. Remote administration (WinRM, PsExec, admin shares) with a domain account in the local Administrators group no longer gets administrator rights, unless "Allow remote logon with elevated privileges for domain users" is enabled. On Windows builds without Administrator protection the setting does nothing.'
+        items = @(Reg $SysP 'TypeOfAdminApprovalMode' 2 -Default 1) })
+    $list.Add(@{ id = 'UAC-08'; area = 'Accounts'; sev = 'Low'; fix = 'safe'; scope = @('client'); minBuild = 26100
+        title = 'Ask for credentials when Administrator protection elevates'
+        why = 'A credential prompt (Windows Hello or password) proves that the administrator is at the keyboard; a consent prompt can be clicked by anyone using the unlocked session.'
+        ms = 'User Account Control: Behavior of the elevation prompt for administrators running with Administrator protection = Prompt for credentials on the secure desktop'
+        items = @(Reg $SysP 'ConsentPromptBehaviorEnhancedAdmin' 1 -Default 1) })
     $list.Add(@{ id = 'ACC-01'; area = 'Accounts'; sev = 'Medium'; fix = 'review'; kind = 'sec'; scope = @('notdc')
         title = 'Require passwords of at least 14 characters'
         why = 'Short passwords are guessed or cracked quickly. On a domain member this applies to local accounts; domain accounts follow the domain policy.'
@@ -2286,6 +2301,12 @@ function Get-Catalog($H) {
             try { $v = Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -Filter "DriveLetter='$d'" } catch { }
             $now = if (-not $v) { 'BitLocker is not available' } elseif ($v.ProtectionStatus -eq 1) { 'protection on' } else { 'protection off' }
             @{ ok = ($now -eq 'protection on'); state = $null; items = @(New-CheckItem "BitLocker on $d" 'protection on' $now ($now -eq 'protection on')) } } })
+    $list.Add(@{ id = 'SYS-20'; area = 'System'; sev = 'Low'; fix = 'safe'; scope = @('client'); minBuild = 26100
+        title = 'Prefer the Windows IPP class driver for new printers'
+        why = 'Fewer third-party printer drivers in the print spooler means less driver code that attackers can exploit.'
+        ms = 'Printers: Configure Windows Ready Print driver ranking = Enabled'
+        impact = 'New printers that support IPP (added over USB or found on the network) get the Microsoft IPP class driver instead of the vendor driver, which can lack special trays or finishing options. Printers already installed and printers added by TCP/IP address do not change.'
+        items = @(Reg "$PNT\Printers\DriverRanking" 'UseWindowsReadyPrintDriverRankingGroupPolicy' 1 -Note 'not set (on by default, but it can be turned off in Settings)') })
 
     # --- TLS -----------------------------------------------------------------
     $tls = @(
@@ -2309,6 +2330,12 @@ function Get-Catalog($H) {
                   (Reg 'HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319' 'SystemDefaultTlsVersions' 1),
                   (Reg 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319' 'SchUseStrongCrypto' 1),
                   (Reg 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\v4.0.30319' 'SystemDefaultTlsVersions' 1)) })
+    $list.Add(@{ id = 'TLS-05'; area = 'TLS'; sev = 'Low'; fix = 'safe'; scope = @('client'); minBuild = 22000
+        title = 'Let Windows Internet (WinINet) use only TLS 1.2 and TLS 1.3'
+        why = 'This policy decides which TLS versions WinINet offers: the HTTP library of Internet Explorer mode in Edge and of many Windows programs. Without it they can still fall back to TLS 1.1 or older.'
+        ms = 'Internet Explorer: Turn off encryption support = Use TLS 1.2 and TLS 1.3 (SecureProtocols 10240 = 0x2800)'
+        impact = 'Programs that use WinINet can no longer reach servers that offer only TLS 1.1 or older.'
+        items = @(Reg "$PW\CurrentVersion\Internet Settings" 'SecureProtocols' 10240) })
 
     foreach ($c in $list) {
         if (-not $c.kind) { $c.kind = 'reg' }

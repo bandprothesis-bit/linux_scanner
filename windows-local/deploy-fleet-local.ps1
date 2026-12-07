@@ -10,8 +10,8 @@
 
     For each machine it copies vulnagent-local-scan.ps1,
     vulnagent-local-harden.ps1 and install-local.ps1, runs the installer and
-    starts the first scan and hardening check in the background. The reports
-    stay on each machine, in C:\vulnagent-local\reports.
+    starts the first scan (with the AI agent scan) and hardening check in the
+    background. The reports stay on each machine, in C:\vulnagent-local\reports.
 
 .EXAMPLE
     .\deploy-fleet-local.ps1 -ComputerName (Get-Content .\servers.txt)
@@ -27,11 +27,13 @@ param(
     [string[]]$ReportReaders,
     [pscredential]$Credential,
     [switch]$NoRun,
-    [switch]$NoHardening
+    [switch]$NoHardening,
+    [switch]$NoAiScan
 )
 
 $ErrorActionPreference = 'Stop'
-$files = @((Join-Path $PSScriptRoot 'vulnagent-local-scan.ps1'), (Join-Path $PSScriptRoot 'vulnagent-local-harden.ps1'), (Join-Path $PSScriptRoot 'install-local.ps1'))
+$files = @((Join-Path $PSScriptRoot 'vulnagent-local-scan.ps1'), (Join-Path $PSScriptRoot 'vulnagent-local-harden.ps1'),
+           (Join-Path $PSScriptRoot 'install-local.ps1'))
 foreach ($f in $files) { if (-not (Test-Path $f)) { throw "missing ${f}: run this from the windows-local folder of the repository" } }
 
 $remoteDir = 'C:\Windows\Temp\vulnagent-local-setup'
@@ -47,12 +49,13 @@ foreach ($c in ($ComputerName | Where-Object { $_.Trim() -and -not $_.Trim().Sta
         $s = New-PSSession @sp
         Invoke-Command -Session $s -ScriptBlock { param($d) New-Item -ItemType Directory -Force -Path $d | Out-Null } -ArgumentList $remoteDir
         Copy-Item -ToSession $s -Path $files -Destination $remoteDir -Force
-        $out = Invoke-Command -Session $s -ArgumentList $remoteDir, $At, $KeepDays, $ReportReaders, [bool]$NoRun, [bool]$NoHardening -ScriptBlock {
-            param($dir, $at, $keep, $readers, $norun, $noharden)
+        $out = Invoke-Command -Session $s -ArgumentList $remoteDir, $At, $KeepDays, $ReportReaders, [bool]$NoRun, [bool]$NoHardening, [bool]$NoAiScan -ScriptBlock {
+            param($dir, $at, $keep, $readers, $norun, $noharden, $noai)
             Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
             $a = @{ At = $at; KeepDays = $keep; NoRun = $true }
             if ($readers) { $a.ReportReaders = $readers }
             if ($noharden) { $a.NoHardening = $true }
+            if ($noai) { $a.NoAiScan = $true }
             try {
                 & (Join-Path $dir 'install-local.ps1') @a
             } finally {

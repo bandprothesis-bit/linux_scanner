@@ -10,10 +10,15 @@
       * writes C:\ProgramData\vulnagent\defectdojo.json, readable only by
         SYSTEM and Administrators because it holds the API token,
       * creates the "vulnagent" scheduled task: daily as SYSTEM, at -At plus
-        up to 45 minutes of random delay,
+        up to 45 minutes of random delay. It scans for missing updates and
+        outdated software, and also finds the AI agents, local AI servers and
+        MCP servers on the machine and their risks (turn that part off with
+        -NoAiScan),
       * creates the "vulnagent-hardening" task at the same time: it checks the
         machine against the Microsoft security baseline and reports to
         DefectDojo, without changing anything (leave it out with -NoHardening),
+      * removes the "vulnagent-ai" task and script of earlier versions: the
+        "vulnagent" task does the AI agent scan now,
       * runs the first scan, so the machine shows up in DefectDojo right away.
 
     Running it again updates the agent and keeps the existing config; values
@@ -35,6 +40,7 @@ param(
     [switch]$Insecure,
     [switch]$NoRun,
     [switch]$NoHardening,
+    [switch]$NoAiScan,
     [switch]$Uninstall,
     [switch]$Purge,
     [string]$Source = 'https://raw.githubusercontent.com/bandprothesis-bit/linux_scanner/defectdojo/windows/vulnagent-win.ps1'
@@ -43,10 +49,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $TaskName = 'vulnagent'
 $HardenTask = 'vulnagent-hardening'
+$OldAiTask = 'vulnagent-ai'   # earlier versions: the "vulnagent" task does the AI agent scan now
 $BinDir = Join-Path $env:ProgramFiles 'vulnagent'
 $DataDir = Join-Path $env:ProgramData 'vulnagent'
 $Agent = Join-Path $BinDir 'vulnagent-win.ps1'
 $Harden = Join-Path $BinDir 'vulnagent-harden.ps1'
+$OldAiScan = Join-Path $BinDir 'vulnagent-ai.ps1'
 $Conf = Join-Path $DataDir 'defectdojo.json'
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
@@ -58,6 +66,7 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 if ($Uninstall) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $HardenTask -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $OldAiTask -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item $BinDir -Recurse -Force -ErrorAction SilentlyContinue
     if ($Purge) {
         Remove-Item $DataDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -95,6 +104,9 @@ function Install-Script([string]$Name, [string]$Target, [string]$Marker) {
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 Install-Script 'vulnagent-win.ps1' $Agent 'vulnagent for Windows'
 if (-not $NoHardening) { Install-Script 'vulnagent-harden.ps1' $Harden 'vulnagent hardening for Windows' }
+# the separate AI agent scan of earlier versions
+Unregister-ScheduledTask -TaskName $OldAiTask -Confirm:$false -ErrorAction SilentlyContinue
+Remove-Item $OldAiScan -Force -ErrorAction SilentlyContinue
 
 # 2. config, readable only by SYSTEM and Administrators (SIDs work in every language)
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
@@ -109,6 +121,7 @@ $cfg = [ordered]@{
     product_name         = '{host}'
     include_runtimes     = $true
     include_winget       = $true
+    include_ai_agents    = $true
     install_updates      = 'none'
     reboot_after_updates = $false
 }
@@ -122,6 +135,7 @@ if ($Token) { $cfg.api_token = $Token } elseif ($env:DD_API_TOKEN) { $cfg.api_to
 if ($ProductType) { $cfg.product_type = $ProductType }
 if ($ProductName) { $cfg.product_name = $ProductName }
 if ($Insecure) { $cfg.verify_tls = $false }
+if ($NoAiScan) { $cfg.include_ai_agents = $false }
 if (-not $cfg.url) { throw 'Pass the DefectDojo address: -Url http://<dojo-server>:8080' }
 if (-not $cfg.api_token) {
     if (-not [Environment]::UserInteractive) { throw 'Pass the API token with -Token or $env:DD_API_TOKEN' }
@@ -139,8 +153,8 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-    -Description 'vulnagent: scan for missing updates and outdated software, report to DefectDojo' -Force | Out-Null
-Write-Host "scheduled task '$TaskName' runs daily at $At (+ up to 45 min)"
+    -Description 'vulnagent: scan for missing updates, outdated software and AI agents, report to DefectDojo' -Force | Out-Null
+Write-Host "scheduled task '$TaskName' runs daily at $At (+ up to 45 min)$(if (-not $cfg.include_ai_agents) { ', without the AI agent scan' })"
 
 if ($NoHardening) {
     Unregister-ScheduledTask -TaskName $HardenTask -Confirm:$false -ErrorAction SilentlyContinue
@@ -156,7 +170,7 @@ if ($NoHardening) {
     Write-Host "scheduled task '$HardenTask' runs daily at $At (+ up to 45 min), audit only"
 }
 
-# 4. first scan
+# 4. first scan (with the AI agent scan) and hardening check
 if (-not $NoRun) {
     Write-Host ''
     Write-Host 'First scan (the Windows Update search can take several minutes)...'
@@ -164,8 +178,8 @@ if (-not $NoRun) {
     $rc = $LASTEXITCODE
     Write-Host ''
     switch ($rc) {
-        0 { Write-Host 'Done: the machine is now in DefectDojo under Products.' }
-        2 { Write-Warning 'Uploaded, but part of the scan failed (see the ERROR lines above).' }
+        0 { Write-Host 'Done: the machine is now in DefectDojo under Assets.' }
+        2 { Write-Warning 'Part of the scan or of an upload failed (see the ERROR lines above).' }
         default { Write-Warning "The first scan failed (exit $rc). Fix the error above, then run: Start-ScheduledTask $TaskName" }
     }
     if (-not $NoHardening) {
@@ -176,7 +190,7 @@ if (-not $NoRun) {
     }
 }
 Write-Host ''
-Write-Host "Log:     $DataDir\vulnagent.log"
+Write-Host "Logs:    $DataDir\vulnagent.log (scan and AI agent scan), $DataDir\hardening.log"
 Write-Host "Run now: Start-ScheduledTask $TaskName"
 if (-not $NoHardening) {
     Write-Host "Hardening: $Harden -DryRun -Html `$env:TEMP\hardening.html  (report only), -Apply safe  (fix)"

@@ -13,15 +13,20 @@
         there. Data from an earlier install in C:\ProgramData\vulnagent-local
         is moved there,
       * creates the "vulnagent-local-scan" scheduled task: daily as SYSTEM, at
-        -At plus up to 45 minutes of random delay,
+        -At plus up to 45 minutes of random delay. It scans for missing
+        updates and outdated software, and also finds the AI agents, local AI
+        servers and MCP servers on the machine and their risks (turn that part
+        off with -NoAiScan),
       * creates the "vulnagent-local-hardening" task at the same time: it
         checks the machine against the Microsoft security baseline without
         changing anything (leave it out with -NoHardening),
+      * removes the "vulnagent-local-ai" task and script of earlier versions:
+        the scan task does the AI agent scan now,
       * runs the first scan and hardening check, so the reports exist right
         away.
 
     Reports: C:\vulnagent-local\reports\index.html links to the
-    latest scan and hardening reports and to every earlier run.
+    latest scan, hardening and AI agent reports and to every earlier run.
 
     Running it again updates the scripts and keeps the existing config.
 
@@ -41,6 +46,7 @@ param(
     [string[]]$ReportReaders,
     [switch]$NoRun,
     [switch]$NoHardening,
+    [switch]$NoAiScan,
     [switch]$Uninstall,
     [switch]$Purge,
     [string]$Source = 'https://raw.githubusercontent.com/bandprothesis-bit/linux_scanner/defectdojo/windows-local/vulnagent-local-scan.ps1'
@@ -49,12 +55,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $TaskName = 'vulnagent-local-scan'
 $HardenTask = 'vulnagent-local-hardening'
+$OldAiTask = 'vulnagent-local-ai'   # earlier versions: the scan task does the AI agent scan now
 $BinDir = Join-Path $env:ProgramFiles 'vulnagent-local'
 $DataDir = Join-Path "$env:SystemDrive\" 'vulnagent-local'   # C:\vulnagent-local
 $OldDataDir = Join-Path $env:ProgramData 'vulnagent-local'   # used by the first version
 $ReportDir = Join-Path $DataDir 'reports'
 $Agent = Join-Path $BinDir 'vulnagent-local-scan.ps1'
 $Harden = Join-Path $BinDir 'vulnagent-local-harden.ps1'
+$OldAiScan = Join-Path $BinDir 'vulnagent-local-ai.ps1'
 $Conf = Join-Path $DataDir 'config.json'
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
@@ -66,6 +74,7 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 if ($Uninstall) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $HardenTask -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $OldAiTask -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item $BinDir -Recurse -Force -ErrorAction SilentlyContinue
     if ($Purge) {
         Remove-Item $DataDir, $OldDataDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -103,6 +112,9 @@ function Install-Script([string]$Name, [string]$Target, [string]$Marker) {
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 Install-Script 'vulnagent-local-scan.ps1' $Agent 'vulnagent-local scan for Windows'
 if (-not $NoHardening) { Install-Script 'vulnagent-local-harden.ps1' $Harden 'vulnagent-local hardening for Windows' }
+# the separate AI agent scan of earlier versions
+Unregister-ScheduledTask -TaskName $OldAiTask -Confirm:$false -ErrorAction SilentlyContinue
+Remove-Item $OldAiScan -Force -ErrorAction SilentlyContinue
 
 # 2. config, then the data folder C:\vulnagent-local
 if ((Test-Path $OldDataDir) -and -not (Test-Path $DataDir)) {
@@ -114,6 +126,7 @@ $cfg = [ordered]@{
     include_runtimes     = $true
     include_winget       = $true
     include_certificates = $true
+    include_ai_agents    = $true
     install_updates      = 'none'
     reboot_after_updates = $false
     hardening_exclude    = @()
@@ -127,6 +140,7 @@ if (Test-Path $Conf) {
 }
 if ($KeepDays -ge 0) { $cfg.keep_reports_days = $KeepDays }
 if ($ReportReaders) { $cfg.report_readers = @($ReportReaders | Where-Object { $_ -and $_ -ne 'none' }) }
+if ($NoAiScan) { $cfg.include_ai_agents = $false }
 
 # Any user may create folders in the root of C:, so the installer takes ownership of everything in
 # C:\vulnagent-local and resets it to SYSTEM and Administrators only (SIDs work in every language).
@@ -153,8 +167,8 @@ $action = New-ScheduledTaskAction -Execute $PowerShellExe `
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-    -Description 'vulnagent-local: scan for missing updates and outdated software, report in C:\vulnagent-local\reports' -Force | Out-Null
-Write-Host "scheduled task '$TaskName' runs daily at $At (+ up to 45 min)"
+    -Description 'vulnagent-local: scan for missing updates, outdated software and AI agents, report in C:\vulnagent-local\reports' -Force | Out-Null
+Write-Host "scheduled task '$TaskName' runs daily at $At (+ up to 45 min)$(if (-not $cfg.include_ai_agents) { ', without the AI agent scan' })"
 
 if ($NoHardening) {
     Unregister-ScheduledTask -TaskName $HardenTask -Confirm:$false -ErrorAction SilentlyContinue
@@ -170,7 +184,7 @@ if ($NoHardening) {
     Write-Host "scheduled task '$HardenTask' runs daily at $At (+ up to 45 min), audit only"
 }
 
-# 4. first scan and hardening check
+# 4. first scan (with the AI agent scan) and hardening check
 if (-not $NoRun) {
     Write-Host ''
     Write-Host 'First scan (the Windows Update search can take several minutes)...'
@@ -189,7 +203,7 @@ if (-not $NoRun) {
 }
 Write-Host ''
 Write-Host "Reports: $ReportDir\index.html"
-Write-Host "Logs:    $DataDir\scan.log, $DataDir\hardening.log"
+Write-Host "Logs:    $DataDir\scan.log (scan and AI agent scan), $DataDir\hardening.log"
 Write-Host "Run now: Start-ScheduledTask $TaskName"
 if (-not $NoHardening) {
     Write-Host "Fix:     & '$Harden' -Apply safe -DryRun   (shows what would change), then without -DryRun"
