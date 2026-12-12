@@ -10,6 +10,7 @@ Every night, as a scheduled task running as SYSTEM, it does this:
 | **Windows version support** | endoflife.date, by build and edition | High when out of support. Low when support ends within 90 days. |
 | **Runtimes and SQL Server**: .NET, Java (Oracle, Temurin), Python, Node.js, PowerShell 7, SQL Server | Installed programs, compared with endoflife.date | High when end-of-life. Medium when patch releases (or SQL Server CUs) are missing. |
 | **Classic Outlook**: Microsoft 365 Apps, Office 2021/2024, Office LTSC, and Outlook 2010 to 2016 installed from MSI | The Office build and update channel, compared with the builds of the latest Office security release (November 2026). See [Outlook check](#outlook-check). | Critical when the fix for the exploited CVE-2026-124194 is missing. High on Office 2019, and for MSI Outlook, which gets no fixes. |
+| **IIS / ASP.NET** (NemesIIS): classic ASP.NET on the .NET Framework | Where IIS is installed: the installed .NET Framework line (registry) and its `System.Web` build. See [IIS / ASP.NET check](#iis--aspnet-check). | Critical when a .NET Framework line is below the December 8, 2026 fixed build (CVE-2026-142748, exploited). High when the 3.5 line can't be confirmed patched. |
 | **Outdated applications** such as Chrome, 7-Zip and Notepad++ | `winget upgrade`, only where winget is installed | Low, with the version to update to |
 | **Restart pending** after updates | Registry | Low |
 | **Certificates** in the computer's Personal, Web Hosting and Remote Desktop stores | Certificate store, plus the IIS/HTTP.sys bindings and the Remote Desktop certificate setting to show where each one is used | High when expired or expiring within 7 days. Medium within 30 days. Every other certificate is listed as Info, as an inventory. |
@@ -139,6 +140,26 @@ The check only runs where `OUTLOOK.EXE` is installed. An Office install without 
 - **Later releases:** the fixed builds are in the script (`$OutlookAdvisory`). Builds newer than these pass, so the check stays correct, but it doesn't know about later Office security releases until the table is updated.
 
 Turn it off with `"include_outlook": false`.
+
+## IIS / ASP.NET check
+
+**NemesIIS (CVE-2026-142748)** is a critical (CVSS 9.8), unauthenticated remote code execution flaw in classic ASP.NET on the .NET Framework, reached through IIS with a single crafted HTTP request — including on default sites. Microsoft shipped the fix in the **December 8, 2026** .NET Framework security update, it is exploited in the wild, and CISA lists it in the Known Exploited Vulnerabilities catalog. Two related bugs ship alongside it: **CVE-2026-105519** (improper path handling in IIS, remote code execution), fixed by a separate **out-of-band IIS update on December 10, 2026**, and **CVE-2026-145705** (IIS2Bleed, HTTP.sys), fixed by the December Windows updates.
+
+Windows Update does report the missing .NET Framework update, but as a generic update. This check adds the IIS exposure context, the exploited/KEV framing and the CVE IDs, and works offline. It only runs where **IIS is installed** (the `W3SVC` service or `inetsrv\w3wp.exe`); on other machines the missing .NET update is still reported by the normal missing-updates check. It reads the installed .NET Framework line from the registry (`NDP\v4\Full` `Release`, and `NDP\v3.5`) and compares the `System.Web.dll` build with the fixed build for that line:
+
+| .NET Framework line | Fixed build (`System.Web`) |
+|---|---|
+| 4.8.1 | 4.8.9366.0 (4.8.10011.0 on Windows 11 26H2) |
+| 4.8 | 4.8.4813.0 |
+| 4.6.2, 4.7, 4.7.1, 4.7.2 | 4.7.4152.0 |
+| 2.0 / 3.5 | 2.0.50727.8990, .9077 or .9192, by Windows version |
+
+- **Finding:** *IIS / ASP.NET is vulnerable to NemesIIS (CVE-2026-142748, exploited)*, Critical, tagged with all three CVE IDs so DefectDojo and the report search find it by CVE. For the 2.0/3.5 line, whose December build varies by Windows version, a build at or above `.8990` but below `.9192` is reported as High (*may be missing the December 2026 .NET Framework update*) so you confirm the KB rather than being told, wrongly, that it is safe.
+- **The fix:** install the December 8, 2026 .NET Framework update **and** the December 10 out-of-band IIS update, then **reboot the whole server** — Microsoft states that restarting IIS or recycling the application pools is not enough. Patch internet-facing IIS servers first. If a server may already have been reached, rotate its ASP.NET `machineKey` values; the update alone does not remove a planted web shell.
+- **Not checked:** ASP.NET Core / .NET 5+, which is not affected.
+- **Later releases:** the fixed builds are in the script (`$IisAdvisory`). Builds at or above these pass.
+
+Turn it off with `"include_iis": false`.
 
 ## AI agent scan
 
@@ -359,6 +380,7 @@ These checks then show as *Exception* in the report. They are not sent to Defect
 | `include_non_security_updates` | `false` | Also report non-security updates, as Info. |
 | `include_runtimes` | `true` | The end-of-life and patch checks for .NET, Java, Python, Node.js, PowerShell and SQL Server. |
 | `include_outlook` | `true` | The [Outlook check](#outlook-check): classic Outlook compared with the latest Office security release. |
+| `include_iis` | `true` | The [IIS / ASP.NET check](#iis--aspnet-check): on IIS hosts, the .NET Framework `System.Web` build compared with the December 2026 NemesIIS fix. |
 | `include_winget` | `true` | Outdated applications, where winget is installed. |
 | `eol_warning_days` | `90` | Warn this many days before Windows support ends. |
 | `include_certificates` | `true` | The certificate check. |
