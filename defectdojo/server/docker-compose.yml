@@ -7,6 +7,8 @@
 #   * HTTPS on 8443 with the certificate in ./certs (setup.sh creates one, or use
 #     your own); 8080 redirects to it. DD_HTTPS=false serves plain HTTP on 8080.
 #   * health checks for PostgreSQL and Valkey, restart after reboot, log rotation
+#   * no Pro promotions; your own logo from branding/ (setup.sh writes
+#     docker-compose.override.yml for it)
 #
 # Run ./setup.sh the first time. Afterwards: docker compose up -d / down / logs.
 ---
@@ -31,6 +33,9 @@ x-django-env: &django-env
   DD_CSRF_TRUSTED_ORIGINS: "${DD_CSRF_TRUSTED_ORIGINS:-[]}"
   DD_SESSION_COOKIE_SECURE: "${DD_SECURE_COOKIES:-True}"
   DD_CSRF_COOKIE_SECURE: "${DD_SECURE_COOKIES:-True}"
+  # no Pro banner, "Book a Pro demo" link or GitHub star prompt (true in DefectDojo's default)
+  DD_OS_MESSAGE_ENABLED: "${DD_OS_MESSAGE_ENABLED:-False}"
+  DD_GITHUB_STAR_PROMPT_ENABLED: "${DD_GITHUB_STAR_PROMPT_ENABLED:-False}"
 
 x-django: &django
   image: "${DD_IMAGE_REGISTRY:-docker.io}/defectdojo/defectdojo-django:${DD_VERSION:?.env is missing DD_VERSION}"

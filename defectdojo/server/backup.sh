@@ -32,7 +32,8 @@ mkdir -m 700 "$out"
 echo "backing up to $out"
 docker compose exec -T postgres pg_dump -U defectdojo -d defectdojo -Fc > "$out/database.dump"
 docker compose exec -T uwsgi tar -C /app/media -czf - . > "$out/media.tar.gz"
-tar -czf "$out/config.tar.gz" .env certs ca extra_settings
+extras=""; for x in branding docker-compose.override.yml; do [ -e "$x" ] && extras="$extras $x"; done
+tar -czf "$out/config.tar.gz" .env certs ca extra_settings $extras
 . ./.env
 echo "$DD_VERSION" > "$out/VERSION"
 chmod 600 "$out"/*

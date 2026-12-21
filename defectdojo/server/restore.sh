@@ -43,4 +43,4 @@ docker compose exec -T postgres pg_restore -U defectdojo -d defectdojo --no-owne
 docker compose up -d
 docker compose exec -T uwsgi sh -c 'find /app/media -mindepth 1 -delete; tar -C /app/media -xzf -' < "$src/media.tar.gz"
 echo "restored $src (DefectDojo $ver)."
-[ "$ver" = "$(sed -n 's/^DD_VERSION=//p' .env)" ] || echo "To upgrade: ./backup.sh && docker compose pull && docker compose up -d"
+[ "$ver" = "$(sed -n 's/^DD_VERSION=//p' .env)" ] || echo "To upgrade to that version: ./backup.sh && ./setup.sh"
