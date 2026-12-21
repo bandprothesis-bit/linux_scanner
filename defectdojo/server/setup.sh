@@ -3,6 +3,7 @@
 #
 #   sudo ./setup.sh --host dojo.example.local     # HTTPS with a certificate from a local CA
 #   sudo ./setup.sh --host 10.0.0.5 --http        # plain HTTP on 8080 (closed lab networks only)
+#   sudo ./setup.sh --branding                    # apply branding/ (your logo) without anything else
 #
 # It writes .env with random secrets (never overwritten), creates the certificate,
 # starts DefectDojo, waits until it answers, and creates the API user "vulnagent" for
@@ -27,11 +28,13 @@ Usage: sudo ./setup.sh [options]
   --new-agent-token  Replace that key with a new one (the old key stops working).
   --no-agent-user    Don't create the "vulnagent" API user.
   --no-pull          Don't download the images (they were loaded with docker load).
+  --branding         Only apply your logo from branding/ and the hidden menu links, then
+                     restart the web container (see branding/README.md).
   -h, --help         This help.
 EOF
 }
 
-HOST=""; HTTP=0; INSTALL_DOCKER=0; RENEW=0; TOKEN_ONLY=0; NEW_TOKEN=0; AGENT_USER=1; PULL=1
+HOST=""; HTTP=0; INSTALL_DOCKER=0; RENEW=0; TOKEN_ONLY=0; NEW_TOKEN=0; AGENT_USER=1; PULL=1; BRANDING_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --host) HOST=${2:?--host needs a value}; shift 2 ;;
@@ -43,6 +46,7 @@ while [ $# -gt 0 ]; do
         --new-agent-token) TOKEN_ONLY=1; NEW_TOKEN=1; shift ;;
         --no-agent-user) AGENT_USER=0; shift ;;
         --no-pull) PULL=0; shift ;;
+        --branding) BRANDING_ONLY=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -81,6 +85,75 @@ print("VULNAGENT_TOKEN=" + t.key)
 PY
 }
 
+# ---------------------------------------------------------------- branding
+# Your logo (branding/logo.svg or logo.png; also symbol.* and favicon.*), and the sidebar
+# links "Support" and "Upgrade to Pro" hidden. DefectDojo has no setting for either, so
+# docker-compose.override.yml mounts these files over the ones in the nginx image.
+OVERRIDE=docker-compose.override.yml
+OVERRIDE_MARK="# written by setup.sh from branding/"
+STATIC=/usr/share/nginx/html/static/dojo
+BRANDING_CHANGED=0; BRANDING_SKIPPED=0
+
+# wrap a PNG in an SVG of the same size: DefectDojo's pages load only the .svg files
+png_to_svg() {
+    [ "$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] || die "$1 is not a PNG file"
+    local w h
+    w=$((16#$(od -An -tx1 -j16 -N4 "$1" | tr -d ' \n')))
+    h=$((16#$(od -An -tx1 -j20 -N4 "$1" | tr -d ' \n')))
+    printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d"><image width="%d" height="%d" href="data:image/png;base64,%s"/></svg>\n' \
+        "$w" "$h" "$w" "$h" "$w" "$h" "$(base64 -w0 "$1")" > "$2"
+}
+
+apply_branding() {
+    local gen=branding/.generated mounts="" f src image before after
+    mkdir -p branding "$gen"
+    chmod 755 branding "$gen"
+    image="${DD_IMAGE_REGISTRY:-docker.io}/defectdojo/defectdojo-nginx:$DD_VERSION"
+    before=$(cat "$gen/applied" 2>/dev/null || true)
+    for f in logo symbol favicon; do
+        src=""
+        if [ -f "branding/$f.svg" ]; then src="branding/$f.svg"
+        elif [ -f "branding/$f.png" ]; then png_to_svg "branding/$f.png" "$gen/$f.svg"; src="$gen/$f.svg"
+        fi
+        [ -n "$src" ] || continue
+        chmod 644 "$src"
+        mounts="$mounts      - ./$src:$STATIC/img/$f.svg:ro\n"
+        echo "   $f: $src"
+    done
+    if [ "${BRANDING_HIDE_SUPPORT:-true}" = true ]; then
+        # a copy of the stylesheet of this DefectDojo version, plus one rule
+        if [ "$(cat "$gen/css.image" 2>/dev/null)" != "$image" ] || [ ! -s "$gen/datatables-dd.css" ]; then
+            docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null
+            docker run --rm --entrypoint cat "$image" "$STATIC/css/datatables-dd.css" > "$gen/datatables-dd.css.tmp" \
+                || die "could not read datatables-dd.css from $image. Set BRANDING_HIDE_SUPPORT=false in .env to skip hiding the links."
+            printf '\n/* setup.sh: hide the sidebar links "Support" and "Upgrade to Pro" */\na[href$="/support"],a[href*="/support#"]{display:none!important}\n' >> "$gen/datatables-dd.css.tmp"
+            mv "$gen/datatables-dd.css.tmp" "$gen/datatables-dd.css"
+            echo "$image" > "$gen/css.image"
+        fi
+        chmod 644 "$gen/datatables-dd.css"
+        mounts="$mounts      - ./$gen/datatables-dd.css:$STATIC/css/datatables-dd.css:ro\n"
+        echo "   Support and Upgrade to Pro links: hidden"
+    fi
+    [ -n "$mounts" ] || echo "   nothing to change: DefectDojo's own logo and menu"
+    if [ -f "$OVERRIDE" ] && ! head -1 "$OVERRIDE" | grep -qxF "$OVERRIDE_MARK"; then
+        echo "WARNING: $OVERRIDE was not written by setup.sh, so it is left alone and the branding is not applied."
+        [ -z "$mounts" ] || { echo "         Add these lines to it, under services: > nginx: > volumes:"; printf '%b' "$mounts"; }
+        BRANDING_SKIPPED=1
+        return 0
+    fi
+    if [ -n "$mounts" ]; then
+        { echo "$OVERRIDE_MARK"; echo "# Don't edit: setup.sh rewrites it. Put your files in branding/ (see branding/README.md)."
+          printf 'services:\n  nginx:\n    volumes:\n%b' "$mounts"; } > "$OVERRIDE.tmp"
+        mv "$OVERRIDE.tmp" "$OVERRIDE"
+    else
+        rm -f "$OVERRIDE"
+    fi
+    # the web container keeps a mounted file's old content until it is recreated
+    after=$( { [ ! -f "$OVERRIDE" ] || cat "$OVERRIDE" $(sed -n 's|^      - \./\([^:]*\):.*|\1|p' "$OVERRIDE"); } | sha256sum | cut -c1-64)
+    [ "$before" = "$after" ] || BRANDING_CHANGED=1
+    echo "$after" > "$gen/applied"
+}
+
 # ---------------------------------------------------------------- 1. Docker
 if ! docker compose version >/dev/null 2>&1; then
     if [ "$INSTALL_DOCKER" -eq 1 ]; then
@@ -105,7 +178,8 @@ if [ "$TOKEN_ONLY" -eq 1 ]; then
 fi
 
 # ---------------------------------------------------------------- 2. .env
-mkdir -p certs ca extra_settings backups
+[ -f .env ] || [ "$BRANDING_ONLY" -eq 0 ] || die "no .env yet: run ./setup.sh --host <name> first"
+mkdir -p certs ca extra_settings backups branding
 chmod 700 ca backups
 if [ ! -f .env ]; then
     say "writing .env with new random secrets"
@@ -125,7 +199,7 @@ if [ ! -f .env ]; then
 # DefectDojo for vulnagent. Written by setup.sh on $(date -u +%Y-%m-%d). Keep this file secret
 # and back it up: without DD_CREDENTIAL_AES_256_KEY a database backup can't be fully restored.
 
-# version: change it, then run ./backup.sh && docker compose pull && docker compose up -d
+# version: run ./backup.sh, change it, then run ./setup.sh
 DD_VERSION=$DD_VERSION_DEFAULT
 DD_IMAGE_REGISTRY=docker.io
 
@@ -145,6 +219,12 @@ DD_ADMIN_USER=admin
 DD_ADMIN_MAIL=admin@defectdojo.local
 DD_ADMIN_PASSWORD=$adminpw
 
+# look: hide the sidebar links "Support" and "Upgrade to Pro", DefectDojo's Pro banner and
+# "Book a Pro demo" link, and its GitHub star prompt. Your logo: see branding/README.md.
+BRANDING_HIDE_SUPPORT=true
+DD_OS_MESSAGE_ENABLED=False
+DD_GITHUB_STAR_PROMPT_ENABLED=False
+
 # secrets
 DD_DATABASE_PASSWORD=$(rand 32)
 DD_SECRET_KEY=$(rand 50)
@@ -157,6 +237,19 @@ else
     [ -z "$HOST" ] || echo "   (--host is used only when .env is created; edit DD_HOSTNAME, DD_SITE_URL, DD_ALLOWED_HOSTS and DD_CSRF_TRUSTED_ORIGINS in .env to change it)"
 fi
 set -a; . ./.env; set +a
+
+if [ "$BRANDING_ONLY" -eq 1 ]; then
+    say "logo and menu (branding/)"
+    apply_branding
+    [ "$BRANDING_SKIPPED" -eq 0 ] || exit 1
+    if [ -n "$(docker compose ps -q nginx)" ]; then
+        docker compose up -d --force-recreate --no-deps nginx
+        echo "applied: reload DefectDojo in the browser with Ctrl+F5"
+    else
+        echo "DefectDojo isn't running: start it with ./setup.sh"
+    fi
+    exit 0
+fi
 
 # ---------------------------------------------------------------- 3. certificate
 if [ "$DD_HTTPS" = true ]; then
@@ -204,8 +297,11 @@ if [ "$PULL" -eq 1 ]; then
     say "downloading DefectDojo $DD_VERSION (about 1.5 GB the first time)"
     docker compose pull -q
 fi
+say "logo and menu (branding/)"
+apply_branding
 say "starting"
 docker compose up -d
+if [ "$BRANDING_CHANGED" -eq 1 ]; then docker compose up -d --force-recreate --no-deps nginx >/dev/null; fi
 
 say "waiting for the database setup (the first start takes 3 to 5 minutes)"
 for i in $(seq 1 180); do
