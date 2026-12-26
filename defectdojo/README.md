@@ -29,6 +29,8 @@ Reporting is one-way. Patching is still controlled by each machine's `/etc/vulna
 
 Customers with **Microsoft Defender for Endpoint** can feed the same DefectDojo without installing anything on their devices. See [DEFENDER.md](DEFENDER.md).
 
+**Which findings to patch first:** a daily job on the DefectDojo server marks the vulnerabilities that attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft. For a missing Windows update it also finds out which CVEs that update fixes. See [ENRICH.md](ENRICH.md).
+
 ## 1. DefectDojo server (one VM)
 
 [server/](server/README.md) has a ready-to-run DefectDojo: pinned version, random secrets, HTTPS with its own CA, backups, and an API user for the agents. Copy the `server` folder to a Linux VM (Ubuntu Server 24.04 LTS or Debian 13; 4 vCPU, 8 GB RAM, 50 GB disk), then:
@@ -111,6 +113,7 @@ Make `my-defectdojo.json` from `defectdojo.example.json`, with your URL and toke
 ## Useful DefectDojo views
 
 - **Dashboard:** open findings by severity across all machines.
+- **Findings → Open findings, tag `priority-1`:** what to patch first (needs [ENRICH.md](ENRICH.md)).
 - **Findings → Open findings:** filter by tag (`os`, `library`, `maven`, `os-managed`, `certificate`), severity or asset. Tag `certificate` with severity High or Medium lists every certificate that needs renewing, across all Linux and Windows machines.
 - **Assets → All Assets → (machine) → Findings:** everything open on one machine. The **Metrics** tab shows the trend.
 - **Configuration → SLA Configuration:** fix deadlines per severity, with breach alerts. The default one applies to every asset; choose another in an asset's settings.
