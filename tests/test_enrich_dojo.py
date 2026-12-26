@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("enrich_dojo", os.path.join(HERE, "..", "defectdojo", "enrich-dojo.py"))
+spec = importlib.util.spec_from_file_location("enrich_dojo", os.path.join(HERE, "..", "defectdojo", "server", "enrich", "enrich-dojo.py"))
 ed = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ed)
 

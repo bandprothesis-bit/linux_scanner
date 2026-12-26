@@ -34,7 +34,31 @@ If a list cannot be downloaded, the saved copy is used for up to 7 days. After t
 
 ## Install
 
-**1. A DefectDojo user for the job.** It is not staff and can only see and change what is in the two organizations. Run this on the DefectDojo server, in the folder with `docker-compose.yml`. It prints the token. The organizations must exist already, which they do after the first upload.
+`setup.sh` of [defectdojo/server](../README.md) does everything: it creates the DefectDojo user `vulnagent-enrich`, installs the job and starts the first run. On a server that already runs, update the folder and run `setup.sh` again ([how](../README.md#update-an-existing-installation)).
+
+See what the last run did:
+
+```bash
+journalctl -u enrich-dojo -n 40
+```
+
+See what a run would change, without changing anything:
+
+```bash
+sudo -u enrich-dojo /usr/local/sbin/enrich-dojo --dry-run
+```
+
+After that open **Findings → Open findings** in DefectDojo and filter on the tag `priority-1`.
+
+Settings are in `/etc/enrich-dojo/enrich.json`. `setup.sh` sets the address, the key and its own CA there each time it runs, and keeps everything else that you change.
+
+### Another organization
+
+The job works in *Linux servers*, *Windows servers* and every organization that you add with `./setup.sh --organization "Site B servers"`.
+
+### A DefectDojo that was not set up with setup.sh
+
+Create the job's user in the folder with DefectDojo's `docker-compose.yml`. It is not staff and can only see and change what is in the organizations in the list. This prints the token.
 
 ```bash
 sudo docker compose exec -T uwsgi python manage.py shell <<'PY'
@@ -44,39 +68,24 @@ u, new = Dojo_User.objects.get_or_create(username="vulnagent-enrich", defaults={
 if new:
     u.set_unusable_password()
     u.save()
-for org in Product_Type.objects.filter(name__in=["Windows servers", "Linux servers"]):
-    org.authorized_users.add(u)
-    print("may edit findings in:", org.name)
+for name in ["Windows servers", "Linux servers"]:
+    Product_Type.objects.get_or_create(name=name)[0].authorized_users.add(u)
 print("token:", Token.objects.get_or_create(user=u)[0].key)
 PY
 ```
 
-If you use other organizations, for example one per customer, put their names in the list.
-
-**2. The job.** `--ca` is the CA file that `setup.sh` made. Leave it out if your certificate comes from a public CA.
+Then install the job. Leave out `--ca` if the certificate comes from a public CA.
 
 ```bash
-sudo DD_API_TOKEN=<token> sh defectdojo/install-enrich.sh --url https://<host>:8443 --ca /opt/defectdojo/ca/defectdojo-ca.crt
+sudo DD_API_TOKEN=<token> sh defectdojo/server/enrich/install-enrich.sh --url https://<host>:8443 --ca my-ca.crt
 ```
-
-**3. Try it.** The first command only shows what would change.
-
-```bash
-sudo -u enrich-dojo /usr/local/sbin/enrich-dojo --dry-run
-```
-
-```bash
-sudo systemctl start enrich-dojo && journalctl -u enrich-dojo -n 40
-```
-
-After that it runs every day at about 06:30. Settings are in `/etc/enrich-dojo/enrich.json`. Then open **Findings → Open findings** in DefectDojo and filter on the tag `priority-1`.
 
 ## Report files
 
 The same data can be added to a report file, for a portal or a SIEM that does not read from DefectDojo:
 
 ```bash
-python3 defectdojo/enrich-dojo.py --file latest.json -o enriched.json
+python3 defectdojo/server/enrich/enrich-dojo.py --file latest.json -o enriched.json
 ```
 
 Every finding with a CVE gets an `enrichment` object. The enriched file is not meant for importing into DefectDojo.
@@ -95,4 +104,4 @@ Every finding with a CVE gets an `enrichment` object. The enriched file is not m
 
 ## Looking up one CVE from Claude
 
-For questions about a single CVE there is a pinned version of cve-mcp-server for your workstation: [cve-mcp/README.md](cve-mcp/README.md).
+For questions about a single CVE there is a pinned version of cve-mcp-server for your workstation: [cve-mcp/README.md](../../cve-mcp/README.md).

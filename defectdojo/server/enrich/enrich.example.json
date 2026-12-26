@@ -3,7 +3,7 @@
 
   "_url": "DefectDojo base URL, without /api/v2",
   "url": "https://defectdojo.example.local:8443",
-  "_api_token": "API v2 key of a DefectDojo user that may edit findings, see ENRICH.md. Can also come from env DD_API_TOKEN.",
+  "_api_token": "API v2 key of a DefectDojo user that may edit findings, see README.md. Can also come from env DD_API_TOKEN.",
   "api_token": "",
   "_ca_file": "Your DefectDojo CA certificate. A name without a folder is looked up next to this file (install-enrich.sh --ca sets it).",
   "ca_file": "",

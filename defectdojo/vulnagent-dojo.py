@@ -343,7 +343,7 @@ def upload(cfg, rep, doc):
             res = json.loads(r.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:2000]
-        hint = {401: " (wrong API token?)", 403: " (token user may not import into this product type)",
+        hint = {401: " (wrong API token?)", 403: " (the token user may not upload into this organization: run ./setup.sh --organization on the DefectDojo server)",
                 400: " (check product_type exists or that the user may create products)"}.get(e.code, "")
         raise SystemExit("DefectDojo returned HTTP %d%s:\n%s" % (e.code, hint, detail))
     except (urllib.error.URLError, socket.timeout, OSError) as e:

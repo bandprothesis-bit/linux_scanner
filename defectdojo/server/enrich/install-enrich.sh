@@ -1,9 +1,11 @@
 #!/bin/sh
-# Install the exploit-data job for DefectDojo with a daily systemd timer.
-# Run it on the DefectDojo server only, not on scanned machines.
-#   sudo sh defectdojo/install-enrich.sh --url https://dojo.example.local:8443 --ca /opt/defectdojo/ca/defectdojo-ca.crt
-#   sudo sh defectdojo/install-enrich.sh                 (keeps an existing config)
-#   sudo sh defectdojo/install-enrich.sh --uninstall
+# Install the CVE data job for DefectDojo with a daily systemd timer. ../setup.sh runs this by
+# itself. Run it by hand only for a DefectDojo that was not set up with setup.sh, on that
+# server, not on scanned machines.
+#   sudo sh install-enrich.sh --url https://dojo.example.local:8443 --ca my-ca.crt
+#   sudo sh install-enrich.sh --no-ca         (the certificate comes from a public CA)
+#   sudo sh install-enrich.sh                 (keeps an existing config)
+#   sudo sh install-enrich.sh --uninstall
 # The API token goes into /etc/enrich-dojo/enrich.json, or in the environment as DD_API_TOKEN.
 set -eu
 
@@ -16,16 +18,18 @@ UNIT_DIR=/etc/systemd/system
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo sh $0)" >&2; exit 1; }
 
-URL=""; CA=""
+URL=""; CA=""; NO_CA=""; QUIET=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --url) URL=${2:?--url needs a value}; shift 2 ;;
         --ca) CA=${2:?--ca needs a file}; shift 2 ;;
+        --no-ca) NO_CA=1; shift ;;
+        --quiet) QUIET=1; shift ;;
         --uninstall)
             systemctl disable --now enrich-dojo.timer 2>/dev/null || true
             rm -f "$BIN" "$UNIT_DIR/enrich-dojo.service" "$UNIT_DIR/enrich-dojo.timer"
             systemctl daemon-reload
-            echo "Exploit-data job removed ($CONF kept; tags and fields in DefectDojo stay)."
+            echo "CVE data job removed ($CONF kept; tags and fields in DefectDojo stay)."
             exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -48,8 +52,8 @@ install -m 0644 "$HERE/enrich-dojo.service" "$HERE/enrich-dojo.timer" "$UNIT_DIR
 if [ -n "$CA" ]; then
     install -m 0644 "$CA" "$CONF_DIR/ca.crt"
 fi
-if [ -n "$URL" ] || [ -n "$CA" ] || [ -n "${DD_API_TOKEN:-}" ]; then
-    DD_URL="$URL" DD_CA="$CA" python3 - "$CONF" <<'PY'
+if [ -n "$URL" ] || [ -n "$CA" ] || [ -n "$NO_CA" ] || [ -n "${DD_API_TOKEN:-}" ]; then
+    DD_URL="$URL" DD_CA="$CA" DD_NO_CA="$NO_CA" python3 - "$CONF" <<'PY'
 import json, os, sys
 p = sys.argv[1]
 with open(p) as f:
@@ -58,6 +62,8 @@ if os.environ.get("DD_URL"):
     c["url"] = os.environ["DD_URL"]
 if os.environ.get("DD_CA"):
     c["ca_file"] = "ca.crt"
+elif os.environ.get("DD_NO_CA"):
+    c["ca_file"] = ""
 if os.environ.get("DD_API_TOKEN"):
     c["api_token"] = os.environ["DD_API_TOKEN"]
 with open(p, "w") as f:
@@ -66,6 +72,7 @@ PY
 fi
 systemctl daemon-reload
 systemctl enable --now enrich-dojo.timer
+[ "$QUIET" -eq 0 ] || { echo "CVE data job installed ($CONF)"; exit 0; }
 
 cat <<EOT
 
