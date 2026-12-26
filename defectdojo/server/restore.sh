@@ -44,3 +44,4 @@ docker compose up -d
 docker compose exec -T uwsgi sh -c 'find /app/media -mindepth 1 -delete; tar -C /app/media -xzf -' < "$src/media.tar.gz"
 echo "restored $src (DefectDojo $ver)."
 [ "$ver" = "$(sed -n 's/^DD_VERSION=//p' .env)" ] || echo "To upgrade to that version: ./backup.sh && ./setup.sh"
+echo "On a new server, also run ./setup.sh once: it installs the daily CVE data job, which is not part of the backup."

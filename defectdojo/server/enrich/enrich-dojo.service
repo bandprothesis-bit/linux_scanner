@@ -1,0 +1,28 @@
+[Unit]
+Description=Add exploit data (KEV, EPSS, Exploit-DB, MSRC) to DefectDojo findings
+Wants=network-online.target
+After=network-online.target docker.service defender-dojo.service
+
+[Service]
+Type=oneshot
+# a user of its own, without any rights on this machine
+User=enrich-dojo
+CacheDirectory=enrich-dojo
+CacheDirectoryMode=0700
+ExecStart=/usr/local/sbin/enrich-dojo -c /etc/enrich-dojo/enrich.json
+# exit 1 = some findings could not be updated, 2 = a list or DefectDojo was unreachable
+Nice=10
+TimeoutStartSec=2h
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+SystemCallArchitectures=native

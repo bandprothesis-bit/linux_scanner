@@ -7,8 +7,9 @@
 #
 # It writes .env with random secrets (never overwritten), creates the certificate,
 # starts DefectDojo, waits until it answers, and creates the API user "vulnagent" for
-# the agents. Run it again to start DefectDojo after a change, or with --agent-token
-# to print the agents' API key again.
+# the agents. It also installs a daily job on this server that adds CVE data (known exploited,
+# EPSS, public exploits) to the findings: see enrich/README.md. Run it again to start
+# DefectDojo after a change, or with --agent-token to print the agents' API key again.
 set -euo pipefail
 
 DD_VERSION_DEFAULT=3.5.200
@@ -26,7 +27,12 @@ Usage: sudo ./setup.sh [options]
   --renew-cert       Issue a new server certificate from the local CA (keeps the CA).
   --agent-token      Only print the API key of the "vulnagent" user again.
   --new-agent-token  Replace that key with a new one (the old key stops working).
+  --organization NAME  Let the agents upload into this organization too, and create it if
+                     missing. Changes nothing else; repeat it for several. "Linux servers"
+                     and "Windows servers" are always set up.
   --no-agent-user    Don't create the "vulnagent" API user.
+  --no-cve-data      Don't install the daily job that adds CVE data to the findings, now or
+                     on later runs (it writes CVE_DATA=false to .env).
   --no-pull          Don't download the images (they were loaded with docker load).
   --branding         Only apply your logo from branding/ and the hidden menu links, then
                      restart the web container (see branding/README.md).
@@ -34,7 +40,7 @@ Usage: sudo ./setup.sh [options]
 EOF
 }
 
-HOST=""; HTTP=0; INSTALL_DOCKER=0; RENEW=0; TOKEN_ONLY=0; NEW_TOKEN=0; AGENT_USER=1; PULL=1; BRANDING_ONLY=0
+HOST=""; HTTP=0; INSTALL_DOCKER=0; RENEW=0; TOKEN_ONLY=0; NEW_TOKEN=0; AGENT_USER=1; PULL=1; ORGS=""; BRANDING_ONLY=0; NO_CVE_DATA=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --host) HOST=${2:?--host needs a value}; shift 2 ;;
@@ -44,7 +50,10 @@ while [ $# -gt 0 ]; do
         --renew-cert) RENEW=1; shift ;;
         --agent-token) TOKEN_ONLY=1; shift ;;
         --new-agent-token) TOKEN_ONLY=1; NEW_TOKEN=1; shift ;;
+        --organization) ORGS="$ORGS${2:?--organization needs a name}"$'\n'; shift 2 ;;
+        --organization=*) ORGS="$ORGS${1#--organization=}"$'\n'; shift ;;
         --no-agent-user) AGENT_USER=0; shift ;;
+        --no-cve-data) NO_CVE_DATA=1; shift ;;
         --no-pull) PULL=0; shift ;;
         --branding) BRANDING_ONLY=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -61,28 +70,90 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 # random string of letters and digits (safe in .env, URLs and shell)
 rand() { local s=""; while [ ${#s} -lt "$1" ]; do s+=$(head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9'); done; printf '%s' "${s:0:$1}"; }
 
-# the agent API user: get or create, Maintainer globally (it creates one product per machine)
+# The agent API user: get or create. It is an ordinary user (not staff) that belongs to the
+# organizations the agents upload into. Open-source DefectDojo 3 ignores roles, so this
+# membership is what lets it create one asset per machine there, and nowhere else.
 agent_token() {
-    docker compose exec -T -e "VULNAGENT_NEW_TOKEN=$NEW_TOKEN" uwsgi python manage.py shell 2>/dev/null <<'PY' | sed -n 's/^VULNAGENT_TOKEN=//p'
+    docker compose exec -T -e "VULNAGENT_NEW_TOKEN=$NEW_TOKEN" -e "VULNAGENT_ORGS=$ORGS" uwsgi python manage.py shell 2>/dev/null <<'PY' | sed -n 's/^VULNAGENT_TOKEN=//p'
 import os
-from dojo.models import Dojo_User
-from dojo.authorization.models import Global_Role, Role
+from dojo.models import Dojo_User, Product_Type
+from dojo.authorization.models import Global_Role
 from rest_framework.authtoken.models import Token
 u, created = Dojo_User.objects.get_or_create(username="vulnagent", defaults={
     "first_name": "vulnagent", "last_name": "agents", "email": "vulnagent@localhost", "is_active": True})
 if created:
     u.set_unusable_password()
     u.save()
-role = Role.objects.get(name="Maintainer")
-gr, _ = Global_Role.objects.get_or_create(user=u, defaults={"role": role})
-if gr.role_id != role.id:
-    gr.role = role
-    gr.save()
+# earlier versions of this script gave it the global role Maintainer: more than it needs
+Global_Role.objects.filter(user=u, role__name="Maintainer").delete()
+names = ["Linux servers", "Windows servers"] + [n.strip() for n in os.environ["VULNAGENT_ORGS"].splitlines()]
+for name in filter(None, names):
+    org, _ = Product_Type.objects.get_or_create(name=name)
+    org.authorized_users.add(u)
+    # the CVE data job, once it is set up, works in the same organizations
+    for job in Dojo_User.objects.filter(username="vulnagent-enrich"):
+        org.authorized_users.add(job)
 if os.environ.get("VULNAGENT_NEW_TOKEN") == "1":
     Token.objects.filter(user=u).delete()
 t, _ = Token.objects.get_or_create(user=u)
 print("VULNAGENT_TOKEN=" + t.key)
 PY
+}
+
+# The user of the CVE data job: like the agent user, and in the same organizations. It has its
+# own key, so replacing the agents' key doesn't stop the job.
+enrich_token() {
+    docker compose exec -T uwsgi python manage.py shell 2>/dev/null <<'PY' | sed -n 's/^ENRICH_TOKEN=//p'
+from dojo.models import Dojo_User, Product_Type
+from rest_framework.authtoken.models import Token
+u, created = Dojo_User.objects.get_or_create(username="vulnagent-enrich", defaults={
+    "first_name": "vulnagent", "last_name": "CVE data", "email": "vulnagent-enrich@localhost", "is_active": True})
+if created:
+    u.set_unusable_password()
+    u.save()
+for name in ["Linux servers", "Windows servers"]:
+    Product_Type.objects.get_or_create(name=name)[0].authorized_users.add(u)
+for org in Product_Type.objects.filter(authorized_users__username="vulnagent"):
+    org.authorized_users.add(u)
+t, _ = Token.objects.get_or_create(user=u)
+print("ENRICH_TOKEN=" + t.key)
+PY
+}
+
+# Is certs/nginx.crt the one that setup.sh made with its own CA?
+own_ca() { [ -f ca/defectdojo-ca.crt ] && openssl verify -CAfile ca/defectdojo-ca.crt certs/nginx.crt >/dev/null 2>&1; }
+
+# Install or update the daily CVE data job. A problem here never stops the DefectDojo setup:
+# it returns 1 with the reason in CVE_STATUS.
+install_cve_data() {
+    local etok site local_url ca_args=() new=0
+    [ -f enrich/install-enrich.sh ] || { CVE_STATUS="not installed: the folder enrich/ is missing here"; return 1; }
+    command -v python3 >/dev/null || { CVE_STATUS="not installed: python3 is missing"; return 1; }
+    [ -d /run/systemd/system ] || { CVE_STATUS="not installed: this machine doesn't use systemd"; return 1; }
+    etok=$(enrich_token) || true
+    [ -n "$etok" ] || { CVE_STATUS="not installed: could not create its DefectDojo user"; return 1; }
+    site=$(printf '%s' "$DD_SITE_URL" | sed 's|/*$||')
+    if [ "$DD_HTTPS" = true ]; then
+        if own_ca; then ca_args=(--ca ca/defectdojo-ca.crt)
+        # the certificate was replaced since: stop trusting only the CA of setup.sh
+        elif cmp -s ca/defectdojo-ca.crt /etc/enrich-dojo/ca.crt; then ca_args=(--no-ca)
+        fi
+        local_url="https://127.0.0.1:$DD_TLS_PORT"
+    else
+        local_url="http://127.0.0.1:$DD_PORT"
+    fi
+    # some servers can't reach themselves by their public name: then use the local address
+    if command -v curl >/dev/null \
+        && ! curl -sk --noproxy '*' -m 15 -o /dev/null "$site/login" \
+        && curl -sk --noproxy '*' -m 15 -o /dev/null "$local_url/login"; then site=$local_url; fi
+    [ -f /etc/enrich-dojo/enrich.json ] || new=1
+    DD_API_TOKEN="$etok" sh enrich/install-enrich.sh --quiet --url "$site" ${ca_args[@]+"${ca_args[@]}"} \
+        || { CVE_STATUS="not installed: see the message above"; return 1; }
+    CVE_STATUS="every day at about 06:30   (log: journalctl -u enrich-dojo)"
+    if [ "$new" -eq 1 ]; then
+        systemctl start --no-block enrich-dojo.service || true
+        CVE_STATUS="first run started, then every day at about 06:30   (log: journalctl -u enrich-dojo)"
+    fi
 }
 
 # ---------------------------------------------------------------- branding
@@ -171,6 +242,14 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 command -v openssl >/dev/null || die "openssl is needed"
 
+if [ -n "$ORGS" ]; then
+    tok=$(agent_token) || true
+    [ -n "$tok" ] || die "could not set up the organizations: is DefectDojo running (docker compose ps)?"
+    printf 'The agents can upload into:\n  Linux servers\n  Windows servers\n'
+    printf '%s' "$ORGS" | sed 's/^/  /'
+    exit 0
+fi
+
 if [ "$TOKEN_ONLY" -eq 1 ]; then
     tok=$(agent_token) || true
     [ -n "$tok" ] || die "could not read the token: is DefectDojo running (docker compose ps)?"
@@ -225,6 +304,9 @@ BRANDING_HIDE_SUPPORT=true
 DD_OS_MESSAGE_ENABLED=False
 DD_GITHUB_STAR_PROMPT_ENABLED=False
 
+# the daily job that adds CVE data to the findings (enrich/README.md)
+CVE_DATA=true
+
 # secrets
 DD_DATABASE_PASSWORD=$(rand 32)
 DD_SECRET_KEY=$(rand 50)
@@ -235,6 +317,9 @@ EOF
 else
     say "keeping the existing .env"
     [ -z "$HOST" ] || echo "   (--host is used only when .env is created; edit DD_HOSTNAME, DD_SITE_URL, DD_ALLOWED_HOSTS and DD_CSRF_TRUSTED_ORIGINS in .env to change it)"
+fi
+if [ "$NO_CVE_DATA" -eq 1 ]; then
+    if grep -q '^CVE_DATA=' .env; then sed -i 's/^CVE_DATA=.*/CVE_DATA=false/' .env; else printf '\nCVE_DATA=false\n' >> .env; fi
 fi
 set -a; . ./.env; set +a
 
@@ -286,6 +371,10 @@ if [ "$DD_HTTPS" = true ]; then
     chown "$NGINX_UID:0" certs/nginx.key certs/nginx.crt
     chmod 640 certs/nginx.key; chmod 644 certs/nginx.crt
     openssl x509 -in certs/nginx.crt -noout -checkend 2592000 >/dev/null || echo "WARNING: certs/nginx.crt expires within 30 days: run ./setup.sh --renew-cert, or replace it"
+    # ca/ is closed to everyone but root because of ca.key. The certificate itself is public:
+    # a copy outside ca/ can be fetched with scp by an ordinary user.
+    if own_ca; then install -m 644 ca/defectdojo-ca.crt defectdojo-ca.crt
+    elif cmp -s ca/defectdojo-ca.crt defectdojo-ca.crt; then rm -f defectdojo-ca.crt; fi   # certificate replaced
 fi
 if [ "$RENEW" -eq 1 ]; then
     [ "$DD_HTTPS" = true ] && echo "certificate renewed" || echo "HTTPS is off (DD_HTTPS=false in .env): no certificate to renew"
@@ -329,10 +418,19 @@ fi
 tok=""
 if [ "$AGENT_USER" -eq 1 ]; then
     tok=$(agent_token) || true
-    [ -n "$tok" ] || echo "WARNING: could not create the vulnagent API user: create it in DefectDojo (Users > Add user, global role Maintainer) and copy its API v2 key"
+    [ -n "$tok" ] || echo "WARNING: could not create the vulnagent API user: run ./setup.sh --agent-token to try again"
 fi
 
-# ---------------------------------------------------------------- 6. summary
+# ---------------------------------------------------------------- 6. CVE data
+CVE_STATUS="off (CVE_DATA=false in .env)"
+if [ "${CVE_DATA:-true}" = true ]; then
+    say "daily job that adds CVE data to the findings"
+    install_cve_data || echo "WARNING: CVE data job $CVE_STATUS. DefectDojo itself works without it; fix it and run ./setup.sh again."
+elif [ -f /etc/systemd/system/enrich-dojo.timer ]; then
+    sh enrich/install-enrich.sh --uninstall || true
+fi
+
+# ---------------------------------------------------------------- 7. summary
 pub=$(printf '%s' "$DD_SITE_URL" | sed 's|/*$||')
 cat <<EOF
 
@@ -341,10 +439,8 @@ DefectDojo $DD_VERSION is running: $pub
   Admin:     $DD_ADMIN_USER / $DD_ADMIN_PASSWORD   (also in .env; change it after the first login)
 EOF
 [ -n "$tok" ] && echo "  Agent key: $tok   (user vulnagent; print it again with ./setup.sh --agent-token)"
-if [ "$DD_HTTPS" = true ]; then cat <<EOF
-  CA:        $(pwd)/ca/defectdojo-ca.crt   (copy it to the agents, see README.md)
-EOF
-fi
+[ ! -f defectdojo-ca.crt ] || echo "  CA:        $(pwd)/defectdojo-ca.crt   (copy it to the agents, see README.md)"
+echo "  CVE data:  $CVE_STATUS"
 cat <<EOF
 
 Firewall: the agents and browsers need TCP $( [ "$DD_HTTPS" = true ] && echo "$DD_TLS_PORT (and $DD_PORT, which redirects)" || echo "$DD_PORT" ).
