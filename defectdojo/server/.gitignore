@@ -3,3 +3,8 @@
 ca/
 certs/
 backups/
+
+# your logo (see branding/README.md) and the file setup.sh writes for it
+branding/*
+!branding/README.md
+docker-compose.override.yml

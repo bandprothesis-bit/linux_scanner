@@ -8,6 +8,7 @@ A ready-to-run DefectDojo for the Linux and Windows agents: one folder, one comm
 - **API user for the agents:** `vulnagent`, with the global role Maintainer (it creates one asset per machine), and its API key printed at the end.
 - **Images from Docker Hub.** DefectDojo's file pulls through `registry.defectdojo.com`, which logs each pull with your IP address for DefectDojo's sales contact.
 - **Ready for production use:** health checks, restart after a reboot, log rotation, and `backup.sh` and `restore.sh`.
+- **Your logo, no Pro promotions:** put your logo in `branding/`. The sidebar links *Support* and *Upgrade to Pro*, the Pro banner and the GitHub star prompt are hidden (see [Your logo and menu](#your-logo-and-menu)).
 
 ## What you need
 
@@ -86,6 +87,7 @@ Run these in the folder, as root.
 | Print the agents' API key again | `./setup.sh --agent-token` |
 | Replace the agents' API key | `./setup.sh --new-agent-token` (the old one stops working) |
 | New server certificate (it lasts 825 days) | `./setup.sh --renew-cert` |
+| Apply a new logo from `branding/` | `./setup.sh --branding` |
 
 DefectDojo restarts by itself after a reboot.
 
@@ -98,7 +100,7 @@ sudo ./backup.sh
 This writes `backups/<date>-<time>/` while DefectDojo keeps running:
 - `database.dump`: the PostgreSQL database.
 - `media.tar.gz`: uploaded files.
-- `config.tar.gz`: `.env` with the secrets, the certificates and the CA.
+- `config.tar.gz`: `.env` with the secrets, the certificates, the CA and your logo (`branding/`).
 - `VERSION`: the DefectDojo version.
 
 Backups older than 14 days are deleted (`--keep 30` to change that). `--dir /mnt/backup` writes them somewhere else.
@@ -125,13 +127,41 @@ DefectDojo releases often: see [its releases](https://github.com/DefectDojo/djan
 
 1. Back up: `sudo ./backup.sh`.
 2. Set the new version in `.env`, for example `DD_VERSION=3.6.0`.
-3. Download and restart:
+3. Download and restart with `setup.sh`. It keeps `.env` and the certificate, and also renews the copy of the stylesheet that hides the *Support* links, which belongs to one version:
 
 ```bash
-sudo docker compose pull && sudo docker compose up -d
+sudo ./setup.sh
 ```
 
-The `initializer` container applies the database changes before DefectDojo starts. Follow it with `docker compose logs -f initializer`. If a release changes the PostgreSQL or Valkey image in DefectDojo's own `docker-compose.yml`, change it here too. Major PostgreSQL versions need a dump and restore, which is what `backup.sh` and `restore.sh` do.
+The `initializer` container applies the database changes before DefectDojo starts; `setup.sh` waits for it. If you upgrade with `docker compose pull && docker compose up -d` instead, run `sudo ./setup.sh --branding` afterwards. If a release changes the PostgreSQL or Valkey image in DefectDojo's own `docker-compose.yml`, change it here too. Major PostgreSQL versions need a dump and restore, which is what `backup.sh` and `restore.sh` do.
+
+## Your logo and menu
+
+DefectDojo has no setting for its logo, and its sidebar always shows *Support* and *Upgrade to Pro*. `setup.sh` changes both by mounting files over the ones in the web container, with a `docker-compose.override.yml` that it writes itself.
+
+1. Put your logo in `branding/` as `logo.svg` or `logo.png` (the wide logo, shown 20 pixels high in the header and on the login page). Optionally add `symbol.svg`/`.png` (the square logo in the footer) and `favicon.svg`/`.png` (the browser tab). A PNG is wrapped into an SVG automatically. To take the logo from an older DefectDojo server where it was set up by hand:
+
+   ```bash
+   sudo scp <user>@<old-server>:~/django-DefectDojo/branding/logo.svg /opt/defectdojo/branding/logo.svg
+   ```
+
+2. Apply it. Only the web container restarts:
+
+   ```bash
+   cd /opt/defectdojo && sudo ./setup.sh --branding
+   ```
+
+3. Reload DefectDojo with **Ctrl+F5**: browsers keep logos in their cache.
+
+What is hidden, and how to bring it back:
+
+| Item | Hidden by | To show it again |
+|---|---|---|
+| Sidebar links *Support* and *Upgrade to Pro* | a CSS rule in a copy of `datatables-dd.css` | `BRANDING_HIDE_SUPPORT=false` in `.env`, then `./setup.sh --branding` |
+| Pro banner and *Book a Pro demo* in the user menu | `DD_OS_MESSAGE_ENABLED=False` | set it to `True` in `.env`, then `docker compose up -d` |
+| GitHub star prompt | `DD_GITHUB_STAR_PROMPT_ENABLED=False` | set it to `True` in `.env`, then `docker compose up -d` |
+
+The links are only hidden: the support page still opens if someone types its address. Your files stay out of git (see `.gitignore`), and `backup.sh` saves them. If a `docker-compose.override.yml` of your own already exists, `setup.sh` leaves it alone and prints the lines to add to it. Details: [branding/README.md](branding/README.md).
 
 ## Your own certificate
 
@@ -180,6 +210,8 @@ Install Docker on that server from your own package mirror first; `--install-doc
 | `DD_BIND_ADDRESS` | `0.0.0.0` listens on every address. Set one address to listen only there, for example `127.0.0.1` behind your own reverse proxy. |
 | `DD_PORT`, `DD_TLS_PORT` | Published ports, 8080 and 8443. The redirect from 8080 always points to 8443. |
 | `DD_ADMIN_*` | The admin account, created on the first start only. |
+| `BRANDING_HIDE_SUPPORT` | `true` (default): hide the sidebar links *Support* and *Upgrade to Pro*. See [Your logo and menu](#your-logo-and-menu). |
+| `DD_OS_MESSAGE_ENABLED`, `DD_GITHUB_STAR_PROMPT_ENABLED` | `False` (default here; DefectDojo's own default is `True`): no Pro banner, *Book a Pro demo* link or GitHub star prompt. |
 | `DD_DATABASE_PASSWORD`, `DD_SECRET_KEY`, `DD_CREDENTIAL_AES_256_KEY` | Secrets. Don't change them after the first start: the database password is set once, and the AES key decrypts stored credentials. |
 
 Python settings that have no variable go into `extra_settings/` (see the README there).
