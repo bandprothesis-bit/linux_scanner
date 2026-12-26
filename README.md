@@ -138,6 +138,8 @@ This copies the agent to every `user@host` in `hosts.txt` over SSH and installs 
 
 For a central web console, send every machine's findings to DefectDojo with the add-on in [`defectdojo/`](defectdojo/README.md).
 
+To see the scanned machines as an asset inventory, copy them from DefectDojo to AiSOC with [`aisoc/`](aisoc/README.md).
+
 ## Limitations
 
 - **Distro backports:** Debian, Ubuntu, RHEL, Rocky and SUSE often fix a CVE without changing the upstream version number. For OS packages the agent uses the distro's own advisories, which handles this.

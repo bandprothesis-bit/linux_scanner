@@ -1,0 +1,1424 @@
+diff --git a/apps/web/src/app/(app)/assets/[id]/page.tsx b/apps/web/src/app/(app)/assets/[id]/page.tsx
+new file mode 100644
+index 00000000..b19d933a
+--- /dev/null
++++ b/apps/web/src/app/(app)/assets/[id]/page.tsx
+@@ -0,0 +1,8 @@
++import { AssetDetailView } from '@/components/assets/AssetDetailView';
++
++export const metadata = { title: 'Asset' };
++
++export default async function AssetPage({ params }: { params: Promise<{ id: string }> }) {
++  const { id } = await params;
++  return <AssetDetailView assetId={id} />;
++}
+diff --git a/apps/web/src/app/(app)/assets/page.tsx b/apps/web/src/app/(app)/assets/page.tsx
+new file mode 100644
+index 00000000..af4a6224
+--- /dev/null
++++ b/apps/web/src/app/(app)/assets/page.tsx
+@@ -0,0 +1,7 @@
++import { AssetInventoryView } from '@/components/assets/AssetInventoryView';
++
++export const metadata = { title: 'Assets' };
++
++export default function AssetsPage() {
++  return <AssetInventoryView />;
++}
+diff --git a/apps/web/src/components/assets/AssetDetailView.tsx b/apps/web/src/components/assets/AssetDetailView.tsx
+new file mode 100644
+index 00000000..6c60e5b9
+--- /dev/null
++++ b/apps/web/src/components/assets/AssetDetailView.tsx
+@@ -0,0 +1,219 @@
++'use client';
++
++/** One scanned host: what is open on it, what was closed, and how to fix it. */
++
++import Link from 'next/link';
++import { Fragment, useState } from 'react';
++import useSWR from 'swr';
++import { clsx } from 'clsx';
++import { EmptyState, EmptyStateIcons } from '@/components/ui/EmptyState';
++import { ErrorState } from '@/components/ui/ErrorState';
++import { Ago, getJson, Pager, SEVERITIES, SeverityBadge, type Finding, type Severity } from './shared';
++
++const PAGE_SIZE = 100;
++
++interface Asset {
++  id: string;
++  name: string;
++  os: string | null;
++  os_version: string | null;
++  first_seen: string;
++  last_seen: string;
++}
++
++/** Links come from scanner output, so only plain web addresses become links. */
++const isWebLink = (value: string) => /^https?:\/\//i.test(value);
++
++function FindingDetail({ finding }: { finding: Finding }) {
++  const { metadata: m } = finding;
++  const cves = m.cves ?? [];
++  const links = [...(m.url ? [m.url] : []), ...(m.references ?? [])];
++  return (
++    <dl className="space-y-3 text-sm [&_dt]:text-xs [&_dt]:text-gray-500 [&_dd]:whitespace-pre-wrap [&_dd]:break-words [&_dd]:text-gray-300">
++      {m.solution && (
++        <div>
++          <dt>How to fix it</dt>
++          <dd>{m.solution}</dd>
++        </div>
++      )}
++      {m.impact && (
++        <div>
++          <dt>Why it matters</dt>
++          <dd>{m.impact}</dd>
++        </div>
++      )}
++      {finding.description && (
++        <div>
++          <dt>Details</dt>
++          <dd>{finding.description}</dd>
++        </div>
++      )}
++      {cves.length > 1 && (
++        <div>
++          <dt>All {cves.length} CVEs</dt>
++          <dd>{cves.join(', ')}</dd>
++        </div>
++      )}
++      {links.length > 0 && (
++        <div>
++          <dt>Links</dt>
++          {links.map((link) => (
++            <dd key={link}>
++              {isWebLink(link) ? (
++                <a href={link} target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:underline">
++                  {link}
++                </a>
++              ) : (
++                link
++              )}
++            </dd>
++          ))}
++        </div>
++      )}
++    </dl>
++  );
++}
++
++export function AssetDetailView({ assetId }: { assetId: string }) {
++  const [state, setState] = useState<'open' | 'closed'>('open');
++  const [severity, setSeverity] = useState<Severity | ''>('');
++  const [offset, setOffset] = useState(0);
++  const [expanded, setExpanded] = useState<string | null>(null);
++
++  const id = encodeURIComponent(assetId);
++  const params = new URLSearchParams({ state, limit: String(PAGE_SIZE), offset: String(offset) });
++  if (severity) params.set('severity', severity);
++  const asset = useSWR<Asset>(`/api/v1/assets/${id}`, getJson);
++  const findings = useSWR<{ items: Finding[]; total: number }>(`/api/v1/assets/${id}/findings?${params}`, getJson);
++  const error = asset.error ?? findings.error;
++
++  return (
++    <div className="mx-auto max-w-7xl space-y-6 p-6">
++      <div>
++        <Link href="/assets" className="text-sm text-blue-300 hover:underline">
++          All assets
++        </Link>
++        <h1 className="mt-2 break-words text-2xl font-bold text-gray-100">{asset.data?.name ?? 'Asset'}</h1>
++        {asset.data && (
++          <p className="mt-1 text-sm text-gray-500">
++            {[asset.data.os ?? 'Operating system not reported', asset.data.os_version].filter(Boolean).join(' ')}. Last scan{' '}
++            <Ago value={asset.data.last_seen} />, first seen <Ago value={asset.data.first_seen} />.
++          </p>
++        )}
++      </div>
++
++      <div className="flex flex-wrap items-center gap-3">
++        {(['open', 'closed'] as const).map((value) => (
++          <button
++            key={value}
++            type="button"
++            aria-pressed={state === value}
++            onClick={() => {
++              setState(value);
++              setOffset(0);
++            }}
++            className={clsx(
++              'rounded-md border px-3 py-1.5 text-sm capitalize',
++              state === value ? 'border-blue-500/60 text-blue-300' : 'border-gray-700 text-gray-400 hover:border-gray-600',
++            )}
++          >
++            {value}
++          </button>
++        ))}
++        <select
++          aria-label="Severity"
++          value={severity}
++          onChange={(event) => {
++            setSeverity(event.target.value as Severity | '');
++            setOffset(0);
++          }}
++          className="rounded-md border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm text-gray-200"
++        >
++          <option value="">All severities</option>
++          {SEVERITIES.map((s) => (
++            <option key={s} value={s}>
++              {s[0].toUpperCase() + s.slice(1)}
++            </option>
++          ))}
++        </select>
++        {findings.data && <span className="text-xs text-gray-500">{findings.data.total.toLocaleString()} findings</span>}
++      </div>
++
++      {error ? (
++        <ErrorState
++          title="Could not load this asset"
++          description="This does not mean that it has no findings."
++          error={error}
++          onRetry={() => {
++            void asset.mutate();
++            void findings.mutate();
++          }}
++        />
++      ) : !findings.data ? (
++        <p className="p-8 text-center text-sm text-gray-500">Loading findings…</p>
++      ) : findings.data.items.length === 0 ? (
++        <EmptyState headingLevel="h2" icon={EmptyStateIcons.shield} title={`No ${state} findings`} description="Nothing matches this view in the last scan." />
++      ) : (
++        <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900/60">
++          <div className="overflow-x-auto">
++            <table className="w-full text-sm">
++              <thead className="border-b border-gray-800 text-left text-xs text-gray-400">
++                <tr>
++                  <th className="px-4 py-3 font-medium">Severity</th>
++                  <th className="px-4 py-3 font-medium">Finding</th>
++                  <th className="px-4 py-3 font-medium">Scan</th>
++                  <th className="px-4 py-3 font-medium">CVSS</th>
++                  <th className="px-4 py-3 font-medium">EPSS</th>
++                  <th className="px-4 py-3 font-medium">{state === 'open' ? 'First found' : 'Closed'}</th>
++                </tr>
++              </thead>
++              <tbody className="divide-y divide-gray-800">
++                {findings.data.items.map((f) => (
++                  <Fragment key={f.id}>
++                    <tr className="hover:bg-gray-800/40">
++                      <td className="px-4 py-3">
++                        <SeverityBadge severity={f.severity} />
++                      </td>
++                      <td className="px-4 py-3">
++                        <button
++                          type="button"
++                          aria-expanded={expanded === f.id}
++                          onClick={() => setExpanded(expanded === f.id ? null : f.id)}
++                          className="break-words text-left text-gray-200 hover:underline"
++                        >
++                          {f.title}
++                        </button>
++                        {f.is_exploited && (
++                          <span className="ml-2 rounded bg-red-500/20 px-2 py-0.5 text-xs font-medium text-red-300">Exploited</span>
++                        )}
++                        {f.metadata.priority && (
++                          <span className="ml-2 rounded bg-gray-700/60 px-2 py-0.5 text-xs text-gray-300">Priority {f.metadata.priority}</span>
++                        )}
++                      </td>
++                      <td className="px-4 py-3 text-xs text-gray-400">{f.metadata.category ?? f.source}</td>
++                      <td className="px-4 py-3 tabular-nums text-gray-300">{f.cvss_score?.toFixed(1) ?? ''}</td>
++                      <td className="px-4 py-3 tabular-nums text-gray-300">
++                        {f.epss_score === null ? '' : `${(f.epss_score * 100).toFixed(1)}%`}
++                      </td>
++                      <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-400">
++                        <Ago value={f.closed_at ?? f.first_found} />
++                      </td>
++                    </tr>
++                    {expanded === f.id && (
++                      <tr>
++                        <td colSpan={6} className="bg-gray-950/40 px-6 py-4">
++                          <FindingDetail finding={f} />
++                        </td>
++                      </tr>
++                    )}
++                  </Fragment>
++                ))}
++              </tbody>
++            </table>
++          </div>
++          <Pager offset={offset} size={PAGE_SIZE} total={findings.data.total} onChange={setOffset} />
++        </div>
++      )}
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/assets/AssetInventoryView.test.tsx b/apps/web/src/components/assets/AssetInventoryView.test.tsx
+new file mode 100644
+index 00000000..2332c41c
+--- /dev/null
++++ b/apps/web/src/components/assets/AssetInventoryView.test.tsx
+@@ -0,0 +1,77 @@
++import { render, screen, waitFor } from '@testing-library/react';
++import userEvent from '@testing-library/user-event';
++import { SWRConfig } from 'swr';
++import { beforeEach, describe, expect, it, vi } from 'vitest';
++
++const apiFetch = vi.fn();
++vi.mock('@/lib/api', () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
++
++import { AssetDetailView } from './AssetDetailView';
++import { AssetInventoryView } from './AssetInventoryView';
++
++const NONE = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
++const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
++const show = (view: React.ReactElement) =>
++  render(<SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>{view}</SWRConfig>);
++
++function inventory(items: unknown[] = [], assets = items.length) {
++  return { items, total: items.length, summary: { assets, assets_critical: 0, assets_exploited: 0, assets_stale: 0, open: NONE } };
++}
++
++const HOST = {
++  id: 'a1', name: 'win-01.example.com', os: 'Windows Server 2019', os_version: '10.0.17763', criticality: 'medium', owner_email: null,
++  tags: [], first_seen: '2026-12-01T00:00:00Z', last_seen: '2026-12-20T00:00:00Z', stale: false, open: { ...NONE, critical: 3 }, exploited: 1,
++};
++
++beforeEach(() => {
++  apiFetch.mockReset();
++});
++
++describe('AssetInventoryView', () => {
++  it('lists hosts with a link to each', async () => {
++    apiFetch.mockResolvedValue(reply(inventory([HOST])));
++    show(<AssetInventoryView />);
++    expect(await screen.findByRole('link', { name: HOST.name })).toHaveAttribute('href', '/assets/a1');
++    expect(screen.getByText('Windows Server 2019')).toBeInTheDocument();
++  });
++
++  it('never shows a failed read as an empty estate', async () => {
++    apiFetch.mockResolvedValue(reply({}, 500));
++    show(<AssetInventoryView />);
++    expect(await screen.findByText('Could not load the assets')).toBeInTheDocument();
++    expect(screen.queryByText('No scans received yet')).not.toBeInTheDocument();
++  });
++
++  it('tells "nothing scanned" from "nothing matches"', async () => {
++    apiFetch.mockResolvedValue(reply(inventory()));
++    const { unmount } = show(<AssetInventoryView />);
++    expect(await screen.findByText('No scans received yet')).toBeInTheDocument();
++    unmount();
++    apiFetch.mockResolvedValue(reply(inventory([], 4)));
++    show(<AssetInventoryView />);
++    expect(await screen.findByText('No assets match')).toBeInTheDocument();
++  });
++
++  it('sends the chosen filter', async () => {
++    apiFetch.mockResolvedValue(reply(inventory([HOST])));
++    show(<AssetInventoryView />);
++    await userEvent.click(await screen.findByRole('button', { name: /With exploited findings/ }));
++    await waitFor(() => expect(apiFetch.mock.calls.at(-1)?.[0]).toContain('exploited=true'));
++  });
++});
++
++describe('AssetDetailView', () => {
++  it('shows the fix and links only web addresses', async () => {
++    const finding = {
++      id: 'f1', title: 'KB5000001 missing', severity: 'critical', cve_id: 'CVE-2026-0001', description: 'text', cvss_score: 9.8, epss_score: 0.5,
++      is_exploited: true, source: 'defectdojo', first_found: HOST.first_seen, last_found: HOST.last_seen, closed_at: null,
++      metadata: { solution: 'Install KB5000001', references: ['https://example.com/kb', 'javascript:alert(1)'] },
++    };
++    apiFetch.mockImplementation(async (url: string) => reply(url.includes('/findings') ? { items: [finding], total: 1 } : HOST));
++    show(<AssetDetailView assetId="a1" />);
++    await userEvent.click(await screen.findByRole('button', { name: 'KB5000001 missing' }));
++    expect(screen.getByText('Install KB5000001')).toBeInTheDocument();
++    expect(screen.getByRole('link', { name: 'https://example.com/kb' })).toBeInTheDocument();
++    expect(screen.queryByRole('link', { name: /javascript/ })).not.toBeInTheDocument();
++  });
++});
+diff --git a/apps/web/src/components/assets/AssetInventoryView.tsx b/apps/web/src/components/assets/AssetInventoryView.tsx
+new file mode 100644
+index 00000000..3a04283c
+--- /dev/null
++++ b/apps/web/src/components/assets/AssetInventoryView.tsx
+@@ -0,0 +1,163 @@
++'use client';
++
++/**
++ * Scanned hosts and their open findings, worst first.
++ *
++ * A failed read says so and never renders as an empty or clean estate, and a
++ * host that has not been scanned lately is marked: its counts are old, not good.
++ */
++
++import Link from 'next/link';
++import { useDeferredValue, useState } from 'react';
++import useSWR from 'swr';
++import { clsx } from 'clsx';
++import { EmptyState, EmptyStateIcons } from '@/components/ui/EmptyState';
++import { ErrorState } from '@/components/ui/ErrorState';
++import { Ago, getJson, Pager, SEVERITIES, SeverityBadge, type Inventory } from './shared';
++
++const PAGE_SIZE = 50;
++
++type Filter = 'all' | 'exploited' | 'critical' | 'stale';
++const FILTER_PARAMS: Record<Filter, Record<string, string>> = {
++  all: {},
++  exploited: { exploited: 'true' },
++  critical: { severity: 'critical' },
++  stale: { stale: 'true' },
++};
++
++export function AssetInventoryView() {
++  const [search, setSearch] = useState('');
++  const [filter, setFilter] = useState<Filter>('all');
++  const [offset, setOffset] = useState(0);
++  const q = useDeferredValue(search.trim());
++
++  const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset), ...FILTER_PARAMS[filter] });
++  if (q) params.set('q', q);
++  const { data, error, mutate } = useSWR<Inventory>(`/api/v1/assets/inventory?${params}`, getJson, {
++    refreshInterval: 60_000,
++    keepPreviousData: true,
++  });
++
++  const summary = data?.summary;
++  const cards: { filter: Filter; label: string; value?: number; tone: string }[] = [
++    { filter: 'all', label: 'Scanned assets', value: summary?.assets, tone: 'text-gray-100' },
++    { filter: 'exploited', label: 'With exploited findings', value: summary?.assets_exploited, tone: 'text-red-400' },
++    { filter: 'critical', label: 'With critical findings', value: summary?.assets_critical, tone: 'text-red-400' },
++    { filter: 'stale', label: 'Not scanned for 7 days', value: summary?.assets_stale, tone: 'text-amber-400' },
++  ];
++
++  return (
++    <div className="mx-auto max-w-7xl space-y-6 p-6">
++      <div>
++        <h1 className="text-2xl font-bold text-gray-100">Assets</h1>
++        <p className="mt-1 text-sm text-gray-500">Scanned Windows and Linux machines and their open findings</p>
++      </div>
++
++      {error && !data ? (
++        <ErrorState title="Could not load the assets" description="This does not mean that there are none." error={error} onRetry={() => void mutate()} />
++      ) : (
++        <>
++          {error ? (
++            <p role="alert" className="rounded border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-300">
++              The last refresh failed. You are looking at older data.
++            </p>
++          ) : null}
++          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
++            {cards.map((card) => (
++              <button
++                key={card.filter}
++                type="button"
++                aria-pressed={filter === card.filter}
++                onClick={() => {
++                  setFilter(card.filter);
++                  setOffset(0);
++                }}
++                className={clsx(
++                  'flex flex-col rounded-xl border bg-gray-900/60 p-4 text-left transition-colors hover:border-gray-600',
++                  filter === card.filter ? 'border-blue-500/60' : 'border-gray-800',
++                )}
++              >
++                <span className={clsx('block text-2xl font-bold tabular-nums', card.value ? card.tone : 'text-gray-500')}>
++                  {card.value?.toLocaleString() ?? '…'}
++                </span>
++                <span className="text-xs text-gray-500">{card.label}</span>
++              </button>
++            ))}
++          </div>
++
++          <input
++            type="search"
++            aria-label="Search assets"
++            placeholder="Search by name, OS or CVE"
++            value={search}
++            onChange={(event) => {
++              setSearch(event.target.value);
++              setOffset(0);
++            }}
++            className="w-full max-w-md rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-gray-200 outline-none focus:ring-2 focus:ring-blue-500"
++          />
++
++          {!data ? (
++            <p className="p-8 text-center text-sm text-gray-500">Loading assets…</p>
++          ) : data.summary.assets === 0 ? (
++            <EmptyState
++              headingLevel="h2"
++              icon={EmptyStateIcons.shield}
++              title="No scans received yet"
++              description="Machines appear here after the first sync from the scanner."
++            />
++          ) : data.items.length === 0 ? (
++            <EmptyState headingLevel="h2" icon={EmptyStateIcons.shield} title="No assets match" description="Change the search or pick another filter." />
++          ) : (
++            <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900/60">
++              <div className="overflow-x-auto">
++                <table className="w-full text-sm">
++                  <thead className="border-b border-gray-800 text-left text-xs text-gray-400">
++                    <tr>
++                      <th className="px-4 py-3 font-medium">Machine</th>
++                      <th className="px-4 py-3 font-medium">Operating system</th>
++                      <th className="px-4 py-3 font-medium">Exploited</th>
++                      {SEVERITIES.map((s) => (
++                        <th key={s} className="px-3 py-3 text-center font-medium capitalize">
++                          {s}
++                        </th>
++                      ))}
++                      <th className="px-4 py-3 font-medium">Last scan</th>
++                    </tr>
++                  </thead>
++                  <tbody className="divide-y divide-gray-800">
++                    {data.items.map((asset) => (
++                      <tr key={asset.id} className="hover:bg-gray-800/40">
++                        <td className="px-4 py-3">
++                          <Link href={`/assets/${asset.id}`} className="font-medium text-blue-300 hover:underline">
++                            {asset.name}
++                          </Link>
++                        </td>
++                        <td className="px-4 py-3 text-gray-300">
++                          {asset.os ?? <span className="text-gray-500">Not reported</span>}
++                          {asset.os_version && <span className="block text-xs text-gray-500">{asset.os_version}</span>}
++                        </td>
++                        <td className="px-4 py-3">
++                          <SeverityBadge severity="critical" count={asset.exploited} />
++                        </td>
++                        {SEVERITIES.map((s) => (
++                          <td key={s} className="px-3 py-3 text-center">
++                            <SeverityBadge severity={s} count={asset.open[s]} />
++                          </td>
++                        ))}
++                        <td className={clsx('whitespace-nowrap px-4 py-3 text-xs', asset.stale ? 'text-amber-400' : 'text-gray-400')}>
++                          <Ago value={asset.last_seen} />
++                        </td>
++                      </tr>
++                    ))}
++                  </tbody>
++                </table>
++              </div>
++              <Pager offset={offset} size={PAGE_SIZE} total={data.total} onChange={setOffset} />
++            </div>
++          )}
++        </>
++      )}
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/assets/shared.tsx b/apps/web/src/components/assets/shared.tsx
+new file mode 100644
+index 00000000..c1da6241
+--- /dev/null
++++ b/apps/web/src/components/assets/shared.tsx
+@@ -0,0 +1,106 @@
++import { clsx } from 'clsx';
++import { formatDistanceToNow } from 'date-fns';
++import { apiFetch } from '@/lib/api';
++
++export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
++export type Severity = (typeof SEVERITIES)[number];
++
++export interface InventoryItem {
++  id: string;
++  name: string;
++  os: string | null;
++  os_version: string | null;
++  criticality: string;
++  owner_email: string | null;
++  tags: string[];
++  first_seen: string;
++  last_seen: string;
++  stale: boolean;
++  open: Record<Severity, number>;
++  exploited: number;
++}
++
++export interface Inventory {
++  items: InventoryItem[];
++  total: number;
++  summary: {
++    assets: number;
++    assets_critical: number;
++    assets_exploited: number;
++    assets_stale: number;
++    open: Record<Severity, number>;
++  };
++}
++
++export interface Finding {
++  id: string;
++  title: string;
++  severity: Severity;
++  cve_id: string | null;
++  description: string | null;
++  cvss_score: number | null;
++  epss_score: number | null;
++  is_exploited: boolean;
++  source: string;
++  first_found: string;
++  last_found: string;
++  closed_at: string | null;
++  metadata: {
++    cves?: string[];
++    category?: string;
++    component?: string;
++    component_version?: string;
++    solution?: string;
++    impact?: string;
++    references?: string[];
++    priority?: number;
++    url?: string;
++  };
++}
++
++const SEVERITY_STYLE: Record<Severity, string> = {
++  critical: 'text-red-300 bg-red-500/10 border-red-500/30',
++  high: 'text-orange-300 bg-orange-500/10 border-orange-500/30',
++  medium: 'text-yellow-300 bg-yellow-500/10 border-yellow-500/30',
++  low: 'text-blue-300 bg-blue-500/10 border-blue-500/30',
++  info: 'text-gray-300 bg-gray-500/10 border-gray-500/30',
++};
++
++export async function getJson<T>(url: string): Promise<T> {
++  const response = await apiFetch(url);
++  if (!response.ok) throw new Error(`HTTP ${response.status}`);
++  return response.json() as Promise<T>;
++}
++
++/** "Critical" for a badge, or a count that fades out at zero. */
++export function SeverityBadge({ severity, count }: { severity: Severity; count?: number }) {
++  if (count === 0) return <span className="text-gray-600">0</span>;
++  return (
++    <span className={clsx('inline-block rounded border px-2 py-0.5 text-xs font-medium tabular-nums', SEVERITY_STYLE[severity])}>
++      {count === undefined ? severity[0].toUpperCase() + severity.slice(1) : count.toLocaleString()}
++    </span>
++  );
++}
++
++export function Ago({ value }: { value: string }) {
++  const date = new Date(value);
++  return <time dateTime={value} title={date.toLocaleString()}>{formatDistanceToNow(date, { addSuffix: true })}</time>;
++}
++
++export function Pager({ offset, size, total, onChange }: { offset: number; size: number; total: number; onChange: (offset: number) => void }) {
++  if (total <= size) return null;
++  const button = 'rounded border border-gray-700 px-3 py-1 text-gray-300 hover:bg-gray-800 disabled:opacity-40';
++  return (
++    <div className="flex items-center justify-end gap-3 border-t border-gray-800 px-4 py-3 text-xs text-gray-500">
++      <span>
++        {offset + 1} to {Math.min(offset + size, total)} of {total.toLocaleString()}
++      </span>
++      <button type="button" className={button} disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - size))}>
++        Previous
++      </button>
++      <button type="button" className={button} disabled={offset + size >= total} onClick={() => onChange(offset + size)}>
++        Next
++      </button>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/layout/Sidebar.tsx b/apps/web/src/components/layout/Sidebar.tsx
+index 3dd0283c..30030169 100644
+--- a/apps/web/src/components/layout/Sidebar.tsx
++++ b/apps/web/src/components/layout/Sidebar.tsx
+@@ -158,6 +158,11 @@ const navSections: NavSection[] = [
+         href: '/dashboard',
+         icon: <ChartBarIcon />,
+       },
++      {
++        label: 'Assets',
++        href: '/assets',
++        icon: <ScanIcon />,
++      },
+       {
+         label: 'SOC Insights',
+         href: '/dashboards/soc-insights',
+diff --git a/services/api/app/api/v1/endpoints/api_keys.py b/services/api/app/api/v1/endpoints/api_keys.py
+index a8f8185f..efabfb02 100644
+--- a/services/api/app/api/v1/endpoints/api_keys.py
++++ b/services/api/app/api/v1/endpoints/api_keys.py
+@@ -17,6 +17,7 @@ VALID SCOPES
+   users:read
+   threat_intel:read threat_intel:write
+   reports:read reports:write
++  assets:sync
+   *            (all permissions — admin only)
+ 
+ AGPL-3.0 — AiSOC (open-source AI Security Operations Center)
+@@ -101,6 +102,9 @@ VALID_SCOPES: frozenset[str] = frozenset(
+         # still refuses a scope the minter does not hold.
+         "ai_estate:read",
+         "ai_estate:write",
++        # The scanner feed (PUT /assets/sync) and nothing else, so the bridge
++        # that uploads an inventory does not need a "*" key.
++        "assets:sync",
+         "access_conditions:read",
+         "access_conditions:write",
+         "workload_identities:read",
+diff --git a/services/api/app/api/v1/endpoints/asset_inventory.py b/services/api/app/api/v1/endpoints/asset_inventory.py
+new file mode 100644
+index 00000000..9e41b66d
+--- /dev/null
++++ b/services/api/app/api/v1/endpoints/asset_inventory.py
+@@ -0,0 +1,376 @@
++"""Scanner-fed asset inventory: one idempotent write, and the reads behind /assets.
++
++``PUT  /assets/sync``                 replace what one scanner knows about one host
++``GET  /assets/inventory``            hosts with open findings per severity
++``GET  /assets/{asset_id}/findings``  the findings of one host, open or closed
++
++Why a sync route beside the CRUD in ``assets.py``
++-------------------------------------------------
++A scanner reports state, not events. Posting rows one by one has no way to say
++"this finding is gone", and a retry after a timeout inserts everything twice.
++Here the caller sends the full picture of one host, and the whole host commits
++or rolls back together.
++
++What a sync never touches
++-------------------------
++Criticality and owner: those are set by people, and a nightly job must not
++reset them. ``is_exploited`` only ever goes from false to true, because threat
++intelligence sets it as well and knows things a scanner does not.
++"""
++
++from __future__ import annotations
++
++import uuid
++from datetime import UTC, datetime, timedelta
++from typing import Annotated, Any, Literal
++
++from fastapi import APIRouter, Depends, HTTPException, Query, status
++from pydantic import AwareDatetime, BaseModel, Field, model_validator
++from sqlalchemy import case, func, or_, select, text
++
++from app.api.v1.deps import CurrentUser, require_permission
++from app.db.rls import TenantDBSession
++from app.models.asset import Asset, AssetVulnerability
++
++router = APIRouter(prefix="/assets", tags=["assets"])
++
++Severity = Literal["critical", "high", "medium", "low", "info"]
++SEVERITIES: tuple[Severity, ...] = ("critical", "high", "medium", "low", "info")
++
++#: A host whose last scan is older than this is reported as stale.
++STALE_AFTER = timedelta(days=7)
++
++_SEVERITY_RANK = case({s: i for i, s in enumerate(SEVERITIES)}, value=AssetVulnerability.severity, else_=len(SEVERITIES))
++
++
++class SyncFinding(BaseModel):
++    external_id: str = Field(min_length=1, max_length=255)
++    title: str = Field(min_length=1, max_length=512)
++    severity: Severity
++    cve_id: str | None = Field(None, max_length=50)
++    description: str | None = None
++    cvss_score: float | None = Field(None, ge=0, le=10)
++    epss_score: float | None = Field(None, ge=0, le=1)
++    is_exploited: bool = False
++    first_found: AwareDatetime | None = None
++    metadata: dict[str, Any] = Field(default_factory=dict)
++
++
++class AssetSync(BaseModel):
++    """Everything one scanner currently knows about one host."""
++
++    source: str = Field(min_length=1, max_length=100)
++    external_id: str = Field(min_length=1, max_length=255)
++    name: str = Field(min_length=1, max_length=512)
++    fqdn: str | None = Field(None, max_length=512)
++    ip_addresses: list[str] | None = None
++    os: str | None = Field(None, max_length=100)
++    os_version: str | None = Field(None, max_length=100)
++    tags: list[str] | None = None
++    last_scan: AwareDatetime
++    metadata: dict[str, Any] = Field(default_factory=dict)
++    findings: list[SyncFinding] = Field(max_length=20_000)
++
++    @model_validator(mode="after")
++    def _unique_findings(self) -> AssetSync:
++        if len({f.external_id for f in self.findings}) != len(self.findings):
++            raise ValueError("findings contains the same external_id twice")
++        return self
++
++
++class SyncResult(BaseModel):
++    asset_id: uuid.UUID
++    created: bool
++    findings_open: int
++    findings_new: int
++    findings_closed: int
++
++
++class InventoryItem(BaseModel):
++    id: uuid.UUID
++    name: str
++    os: str | None
++    os_version: str | None
++    criticality: str
++    owner_email: str | None
++    tags: list[str]
++    first_seen: datetime
++    last_seen: datetime
++    stale: bool
++    open: dict[str, int]
++    exploited: int
++
++
++class InventorySummary(BaseModel):
++    assets: int
++    assets_critical: int
++    assets_exploited: int
++    assets_stale: int
++    open: dict[str, int]
++
++
++class Inventory(BaseModel):
++    items: list[InventoryItem]
++    total: int
++    summary: InventorySummary
++
++
++class FindingItem(BaseModel):
++    id: uuid.UUID
++    title: str
++    severity: str
++    cve_id: str | None
++    description: str | None
++    cvss_score: float | None
++    epss_score: float | None
++    is_exploited: bool
++    source: str
++    first_found: datetime
++    last_found: datetime
++    closed_at: datetime | None
++    metadata: dict[str, Any]
++
++
++class FindingPage(BaseModel):
++    items: list[FindingItem]
++    total: int
++
++
++@router.put("/sync", response_model=SyncResult)
++async def sync_asset(
++    body: AssetSync,
++    db: TenantDBSession,
++    user: Annotated[CurrentUser, Depends(require_permission("assets:sync"))],
++) -> SyncResult:
++    """Make this source's view of one host match the request exactly."""
++    # Two overlapping runs would both find no asset and insert it twice.
++    await db.execute(
++        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
++        {"key": f"asset-sync|{user.tenant_id}|{body.source}|{body.external_id}"},
++    )
++    now = datetime.now(UTC)
++    identity = {"source": body.source, "external_id": body.external_id}
++    asset = (
++        await db.execute(
++            select(Asset).where(
++                Asset.tenant_id == user.tenant_id,
++                Asset.asset_metadata["sync"].contains(identity),
++            )
++        )
++    ).scalar_one_or_none()
++    created = asset is None
++    if asset is None:
++        asset = Asset(tenant_id=user.tenant_id, asset_type="host", first_seen=body.last_scan)
++        db.add(asset)
++    elif body.last_scan < asset.last_seen:
++        raise HTTPException(status.HTTP_409_CONFLICT, detail="A newer scan of this asset is already stored")
++    asset.name = body.name
++    # An omitted value means "this scan did not say", never "erase it".
++    for field in ("fqdn", "ip_addresses", "os", "os_version", "tags"):
++        value = getattr(body, field)
++        if value is not None:
++            setattr(asset, field, value)
++    asset.last_seen = body.last_scan
++    asset.asset_metadata = {**(asset.asset_metadata or {}), **body.metadata, "sync": identity}
++    await db.flush()
++
++    known = {
++        row.external_id: row
++        for row in (
++            await db.execute(
++                select(AssetVulnerability).where(
++                    AssetVulnerability.tenant_id == user.tenant_id,
++                    AssetVulnerability.asset_id == asset.id,
++                    AssetVulnerability.source == body.source,
++                )
++            )
++        ).scalars()
++    }
++    new = 0
++    for finding in body.findings:
++        row = known.pop(finding.external_id, None)
++        if row is None:
++            new += 1
++            row = AssetVulnerability(
++                tenant_id=user.tenant_id,
++                asset_id=asset.id,
++                source=body.source,
++                external_id=finding.external_id,
++                first_found=finding.first_found or body.last_scan,
++                is_exploited=False,
++            )
++            db.add(row)
++        row.title = finding.title
++        row.severity = finding.severity
++        row.cve_id = finding.cve_id
++        row.description = finding.description
++        if finding.cvss_score is not None:
++            row.cvss_score = finding.cvss_score
++        if finding.epss_score is not None:
++            row.epss_score = finding.epss_score
++        row.is_exploited = row.is_exploited or finding.is_exploited
++        row.last_found = body.last_scan
++        row.remediated_at = None
++        row.asset_metadata = finding.metadata
++    closed = 0
++    for row in known.values():
++        if row.remediated_at is None:
++            row.remediated_at = now
++            closed += 1
++    await db.flush()
++    return SyncResult(asset_id=asset.id, created=created, findings_open=len(body.findings), findings_new=new, findings_closed=closed)
++
++
++def _count(*conditions: Any) -> Any:
++    return func.count(AssetVulnerability.id).filter(*conditions)
++
++
++@router.get("/inventory", response_model=Inventory)
++async def list_inventory(
++    db: TenantDBSession,
++    user: Annotated[CurrentUser, Depends(require_permission("alerts:read"))],
++    q: Annotated[str | None, Query(max_length=200, description="Part of a host name, OS or CVE id")] = None,
++    severity: Annotated[Severity | None, Query(description="Only hosts with an open finding of this severity")] = None,
++    exploited: Annotated[bool, Query(description="Only hosts with an open exploited finding")] = False,
++    stale: Annotated[bool, Query(description="Only hosts not scanned recently")] = False,
++    limit: Annotated[int, Query(ge=1, le=200)] = 50,
++    offset: Annotated[int, Query(ge=0)] = 0,
++) -> Inventory:
++    """Hosts, worst first. The summary covers the whole tenant, not the page."""
++    cutoff = datetime.now(UTC) - STALE_AFTER
++    counts = (
++        select(
++            AssetVulnerability.asset_id.label("asset_id"),
++            *[_count(AssetVulnerability.severity == s).label(s) for s in SEVERITIES],
++            _count(AssetVulnerability.is_exploited.is_(True)).label("exploited"),
++        )
++        .where(AssetVulnerability.tenant_id == user.tenant_id, AssetVulnerability.remediated_at.is_(None))
++        .group_by(AssetVulnerability.asset_id)
++        .subquery()
++    )
++    n = {name: func.coalesce(counts.c[name], 0) for name in (*SEVERITIES, "exploited")}
++    # Only scanned hosts. Rows created by hand or by another integration carry
++    # no scan, and counting them as "0 findings" would call them clean.
++    scanned = (Asset.tenant_id == user.tenant_id, Asset.asset_metadata.has_key("sync"))
++
++    head = (
++        await db.execute(
++            select(
++                func.count(Asset.id).label("assets"),
++                func.count(Asset.id).filter(n["critical"] > 0).label("assets_critical"),
++                func.count(Asset.id).filter(n["exploited"] > 0).label("assets_exploited"),
++                func.count(Asset.id).filter(Asset.last_seen < cutoff).label("assets_stale"),
++                *[func.coalesce(func.sum(n[s]), 0).label(s) for s in SEVERITIES],
++            )
++            .outerjoin(counts, counts.c.asset_id == Asset.id)
++            .where(*scanned)
++        )
++    ).one()
++
++    where = list(scanned)
++    if q and q.strip():
++        term = q.strip()
++        has_cve = select(AssetVulnerability.id).where(
++            AssetVulnerability.asset_id == Asset.id,
++            AssetVulnerability.tenant_id == user.tenant_id,
++            AssetVulnerability.remediated_at.is_(None),
++            or_(
++                func.upper(AssetVulnerability.cve_id) == term.upper(),
++                AssetVulnerability.asset_metadata["cves"].contains([term.upper()]),
++            ),
++        )
++        where.append(
++            or_(
++                Asset.name.icontains(term, autoescape=True),
++                Asset.os.icontains(term, autoescape=True),
++                Asset.os_version.icontains(term, autoescape=True),
++                has_cve.exists(),
++            )
++        )
++    if severity:
++        where.append(n[severity] > 0)
++    if exploited:
++        where.append(n["exploited"] > 0)
++    if stale:
++        where.append(Asset.last_seen < cutoff)
++
++    base = select(Asset, *[n[k].label(k) for k in n]).outerjoin(counts, counts.c.asset_id == Asset.id).where(*where)
++    total = (await db.execute(select(func.count()).select_from(base.with_only_columns(Asset.id).subquery()))).scalar_one()
++    order = [n["exploited"].desc(), *[n[s].desc() for s in SEVERITIES], Asset.name, Asset.id]
++    rows = (await db.execute(base.order_by(*order).limit(limit).offset(offset))).all()
++    return Inventory(
++        items=[
++            InventoryItem(
++                id=row.Asset.id,
++                name=row.Asset.name,
++                os=row.Asset.os,
++                os_version=row.Asset.os_version,
++                criticality=row.Asset.criticality,
++                owner_email=row.Asset.owner_email,
++                tags=row.Asset.tags or [],
++                first_seen=row.Asset.first_seen,
++                last_seen=row.Asset.last_seen,
++                stale=row.Asset.last_seen < cutoff,
++                open={s: getattr(row, s) for s in SEVERITIES},
++                exploited=row.exploited,
++            )
++            for row in rows
++        ],
++        total=total,
++        summary=InventorySummary(
++            assets=head.assets,
++            assets_critical=head.assets_critical,
++            assets_exploited=head.assets_exploited,
++            assets_stale=head.assets_stale,
++            open={s: int(getattr(head, s)) for s in SEVERITIES},
++        ),
++    )
++
++
++@router.get("/{asset_id}/findings", response_model=FindingPage)
++async def list_findings(
++    asset_id: uuid.UUID,
++    db: TenantDBSession,
++    user: Annotated[CurrentUser, Depends(require_permission("alerts:read"))],
++    state: Annotated[Literal["open", "closed"], Query()] = "open",
++    severity: Annotated[Severity | None, Query()] = None,
++    limit: Annotated[int, Query(ge=1, le=500)] = 100,
++    offset: Annotated[int, Query(ge=0)] = 0,
++) -> FindingPage:
++    asset = await db.get(Asset, asset_id)
++    if asset is None or asset.tenant_id != user.tenant_id:
++        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Asset not found")
++    closed_at = AssetVulnerability.remediated_at
++    where = [
++        AssetVulnerability.tenant_id == user.tenant_id,
++        AssetVulnerability.asset_id == asset_id,
++        closed_at.is_(None) if state == "open" else closed_at.is_not(None),
++    ]
++    if severity:
++        where.append(AssetVulnerability.severity == severity)
++    total = (await db.execute(select(func.count(AssetVulnerability.id)).where(*where))).scalar_one()
++    order = [AssetVulnerability.is_exploited.desc(), _SEVERITY_RANK, AssetVulnerability.title, AssetVulnerability.id]
++    if state == "closed":
++        order.insert(0, closed_at.desc())
++    rows = (await db.execute(select(AssetVulnerability).where(*where).order_by(*order).limit(limit).offset(offset))).scalars()
++    return FindingPage(
++        items=[
++            FindingItem(
++                id=r.id,
++                title=r.title,
++                severity=r.severity,
++                cve_id=r.cve_id,
++                description=r.description,
++                cvss_score=r.cvss_score,
++                epss_score=r.epss_score,
++                is_exploited=r.is_exploited,
++                source=r.source,
++                first_found=r.first_found,
++                last_found=r.last_found,
++                closed_at=r.remediated_at,
++                metadata=r.asset_metadata or {},
++            )
++            for r in rows
++        ],
++        total=total,
++    )
+diff --git a/services/api/app/api/v1/endpoints/assets.py b/services/api/app/api/v1/endpoints/assets.py
+index 2b2d0e09..c4e99f99 100644
+--- a/services/api/app/api/v1/endpoints/assets.py
++++ b/services/api/app/api/v1/endpoints/assets.py
+@@ -10,8 +10,8 @@ record rather than investigative working material: an analyst reads it while
+ triaging and does not curate it, and a wrong criticality silently mis-ranks
+ every alert that touches the host.
+ 
+-There is no first-party caller: the console does not reach ``/assets`` and
+-nothing inside the platform posts to it, so this is an integration surface,
++The console's asset inventory and its feed live in ``asset_inventory.py``. The
++routes here have no first-party caller, so this is an integration surface,
+ and an integration authenticates with an API key whose scopes are granted
+ deliberately. Before this it was reachable by ``viewer``, which could delete
+ the inventory row for a tier-1 host.
+@@ -20,6 +20,7 @@ the inventory row for a tier-1 host.
+ from __future__ import annotations
+ 
+ import uuid
++from datetime import datetime
+ from typing import Annotated, Any
+ 
+ from fastapi import APIRouter, Depends, HTTPException, Query, status
+@@ -28,7 +29,6 @@ from sqlalchemy import select
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from app.api.v1.deps import CurrentUser, require_permission
+-from app.api.v1.endpoints.auth import get_current_user
+ from app.db.database import get_db
+ from app.models.asset import Asset, AssetVulnerability
+ 
+@@ -63,20 +63,17 @@ class AssetUpdate(AssetCreate):
+ class AssetOut(AssetCreate):
+     id: uuid.UUID
+     tenant_id: uuid.UUID
+-    created_at: str
+-    updated_at: str
+-    last_seen: str
+-    first_seen: str
+-    # ORM attribute is asset_metadata; expose as metadata in JSON via validator
+-    asset_metadata: dict[str, Any] = Field(default_factory=dict)
++    created_at: datetime
++    updated_at: datetime
++    last_seen: datetime
++    first_seen: datetime
++    # The ORM attribute is `asset_metadata`, because `metadata` on a declarative
++    # class is SQLAlchemy's own MetaData object. Reading that name off the row
++    # made every response on this router fail validation with a 500.
++    metadata: dict[str, Any] = Field(default_factory=dict, validation_alias="asset_metadata")
+ 
+     model_config = ConfigDict(from_attributes=True)
+ 
+-    def model_post_init(self, __context: Any) -> None:
+-        # Populate the `metadata` field from the ORM's `asset_metadata` column.
+-        if self.asset_metadata and not self.metadata:
+-            object.__setattr__(self, "metadata", self.asset_metadata)
+-
+ 
+ class VulnerabilityCreate(BaseModel):
+     asset_id: uuid.UUID
+@@ -96,18 +93,16 @@ class VulnerabilityCreate(BaseModel):
+ class VulnerabilityOut(VulnerabilityCreate):
+     id: uuid.UUID
+     tenant_id: uuid.UUID
+-    first_found: str
+-    last_found: str
+-    remediated_at: str | None
+-    # ORM attribute is asset_metadata; expose as metadata in JSON via validator
+-    asset_metadata: dict[str, Any] = Field(default_factory=dict)
++    first_found: datetime
++    last_found: datetime
++    remediated_at: datetime | None
++    # The ORM attribute is `asset_metadata`, because `metadata` on a declarative
++    # class is SQLAlchemy's own MetaData object. Reading that name off the row
++    # made every response on this router fail validation with a 500.
++    metadata: dict[str, Any] = Field(default_factory=dict, validation_alias="asset_metadata")
+ 
+     model_config = ConfigDict(from_attributes=True)
+ 
+-    def model_post_init(self, __context: Any) -> None:
+-        if self.asset_metadata and not self.metadata:
+-            object.__setattr__(self, "metadata", self.asset_metadata)
+-
+ 
+ # ---------------------------------------------------------------------------
+ # Asset CRUD
+@@ -116,12 +111,12 @@ class VulnerabilityOut(VulnerabilityCreate):
+ 
+ @router.get("", response_model=list[AssetOut])
+ async def list_assets(
++    db: Annotated[AsyncSession, Depends(get_db)],
++    current_user: Annotated[CurrentUser, Depends(require_permission("alerts:read"))],
+     asset_type: str | None = Query(None),
+     criticality: str | None = Query(None),
+     limit: int = Query(50, le=500),
+     offset: int = Query(0, ge=0),
+-    db: AsyncSession = Depends(get_db),
+-    current_user: CurrentUser = Depends(get_current_user),
+ ) -> list[Asset]:
+     q = select(Asset).where(Asset.tenant_id == current_user.tenant_id)
+     if asset_type:
+@@ -153,12 +148,12 @@ async def create_asset(
+ 
+ @router.get("/vulnerabilities", response_model=list[VulnerabilityOut])
+ async def list_vulnerabilities(
++    db: Annotated[AsyncSession, Depends(get_db)],
++    current_user: Annotated[CurrentUser, Depends(require_permission("alerts:read"))],
+     severity: str | None = Query(None),
+     is_exploited: bool | None = Query(None),
+     limit: int = Query(50, le=500),
+     offset: int = Query(0, ge=0),
+-    db: AsyncSession = Depends(get_db),
+-    current_user: CurrentUser = Depends(get_current_user),
+ ) -> list[AssetVulnerability]:
+     q = select(AssetVulnerability).where(AssetVulnerability.tenant_id == current_user.tenant_id)
+     if severity:
+@@ -173,8 +168,8 @@ async def list_vulnerabilities(
+ @router.get("/{asset_id}", response_model=AssetOut)
+ async def get_asset(
+     asset_id: uuid.UUID,
+-    db: AsyncSession = Depends(get_db),
+-    current_user: CurrentUser = Depends(get_current_user),
++    db: Annotated[AsyncSession, Depends(get_db)],
++    current_user: Annotated[CurrentUser, Depends(require_permission("alerts:read"))],
+ ) -> Asset:
+     asset = await db.get(Asset, asset_id)
+     if not asset or asset.tenant_id != current_user.tenant_id:
+@@ -192,9 +187,13 @@ async def update_asset(
+     asset = await db.get(Asset, asset_id)
+     if not asset or asset.tenant_id != current_user.tenant_id:
+         raise HTTPException(status_code=404, detail="Asset not found")
+-    for k, v in body.model_dump(exclude_none=True).items():
++    # exclude_unset, not exclude_none: the model's defaults would otherwise reset
++    # criticality to "medium" and metadata to {} on every partial update.
++    for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
+         if k == "metadata":
+-            asset.asset_metadata = v
++            # `sync` ties the row to its scanner; losing it duplicates the host.
++            link = (asset.asset_metadata or {}).get("sync")
++            asset.asset_metadata = {**v, "sync": link} if link else v
+         else:
+             setattr(asset, k, v)
+     await db.commit()
+@@ -245,8 +244,8 @@ async def create_vulnerability(
+ @router.get("/{asset_id}/vulnerabilities", response_model=list[VulnerabilityOut])
+ async def list_asset_vulnerabilities(
+     asset_id: uuid.UUID,
+-    db: AsyncSession = Depends(get_db),
+-    current_user: CurrentUser = Depends(get_current_user),
++    db: Annotated[AsyncSession, Depends(get_db)],
++    current_user: Annotated[CurrentUser, Depends(require_permission("alerts:read"))],
+ ) -> list[AssetVulnerability]:
+     asset = await db.get(Asset, asset_id)
+     if not asset or asset.tenant_id != current_user.tenant_id:
+diff --git a/services/api/app/api/v1/router.py b/services/api/app/api/v1/router.py
+index 07b8ec0c..9e1a8a3f 100644
+--- a/services/api/app/api/v1/router.py
++++ b/services/api/app/api/v1/router.py
+@@ -17,6 +17,7 @@ from app.api.v1.endpoints import (
+     alerts,
+     api_keys,
+     approvals,
++    asset_inventory,
+     assets,
+     attack_chain,
+     audit,
+@@ -302,6 +303,8 @@ api_router.include_router(verification_policies.router)
+ api_router.include_router(sso_connections.router)
+ 
+ # Wave 3 — operational maturity
++# Before assets: /assets/inventory would otherwise be read as an asset id.
++api_router.include_router(asset_inventory.router)
+ api_router.include_router(assets.router)
+ api_router.include_router(mssp.router)
+ api_router.include_router(insider_threat.router)
+diff --git a/services/api/tests/test_asset_inventory_live.py b/services/api/tests/test_asset_inventory_live.py
+new file mode 100644
+index 00000000..499c0f4d
+--- /dev/null
++++ b/services/api/tests/test_asset_inventory_live.py
+@@ -0,0 +1,207 @@
++"""The scanner feed and the asset inventory, against real Postgres as the runtime role.
++
++Skips without a database rather than passing without one.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import os
++import uuid
++from datetime import UTC, datetime, timedelta
++
++import httpx
++import pytest
++import pytest_asyncio
++from app.api.v1.deps import CurrentUser, get_current_user
++from app.api.v1.endpoints import asset_inventory, assets
++from app.api.v1.endpoints.api_keys import VALID_SCOPES
++from app.db.database import engine
++from fastapi import FastAPI
++from sqlalchemy import text
++
++DSN = os.environ.get("DATABASE_URL", "")
++REQUIRED = os.environ.get("MSSP_ISOLATION_REQUIRED", "").strip() not in ("", "0", "false")
++
++TENANT = uuid.UUID("0e700000-0000-0000-0000-0000000000e1")
++OTHER = uuid.UUID("0e700000-0000-0000-0000-0000000000e2")
++NOW = datetime.now(UTC).replace(microsecond=0)
++
++
++def _user(tenant: uuid.UUID, role: str = "platform_admin", scopes: list[str] | None = None) -> CurrentUser:
++    prefix = "aisoc_test" if scopes is not None else None
++    return CurrentUser(user_id=uuid.uuid4(), tenant_id=tenant, role=role, email="t@example.com", scopes=scopes, api_key_prefix=prefix)
++
++
++class Client:
++    def __init__(self, http: httpx.AsyncClient, app: FastAPI) -> None:
++        self.http, self.app = http, app
++        self.be(_user(TENANT))
++
++    def be(self, user: CurrentUser) -> None:
++        self.app.dependency_overrides[get_current_user] = lambda: user
++
++    async def sync(self, *findings: dict, host: str = "win-01", at: datetime = NOW, **extra) -> httpx.Response:
++        body = {"source": "defectdojo", "external_id": host, "name": f"{host}.example.com", "last_scan": at.isoformat()}
++        return await self.http.put("/assets/sync", json={**body, "findings": list(findings), **extra})
++
++    async def inventory(self, **params) -> dict:
++        response = await self.http.get("/assets/inventory", params=params)
++        assert response.status_code == 200, response.text
++        return response.json()
++
++
++def _finding(key: str, severity: str = "critical", **extra) -> dict:
++    return {"external_id": key, "title": f"Finding {key}", "severity": severity, **extra}
++
++
++@pytest_asyncio.fixture
++async def client():
++    if "postgres" not in DSN and not REQUIRED:
++        pytest.skip("needs a live Postgres with the migration chain applied")
++    await engine.dispose()
++    try:
++        async with engine.begin() as conn:
++            for tid in (TENANT, OTHER):
++                await conn.execute(
++                    text("INSERT INTO tenants (id, name, slug) VALUES (:id, :slug, :slug) ON CONFLICT (id) DO NOTHING"),
++                    {"id": tid, "slug": f"inv-{tid.hex[-2:]}"},
++                )
++    except Exception as exc:
++        if REQUIRED:
++            raise
++        pytest.skip(f"no database at DATABASE_URL ({type(exc).__name__})")
++    app = FastAPI()
++    app.include_router(asset_inventory.router)
++    app.include_router(assets.router)
++    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as http:
++        yield Client(http, app)
++    async with engine.begin() as conn:
++        await conn.execute(text("DELETE FROM assets WHERE tenant_id IN (:a, :b)"), {"a": TENANT, "b": OTHER})
++    await engine.dispose()
++
++
++@pytest.mark.asyncio
++async def test_a_repeated_sync_changes_nothing(client: Client) -> None:
++    first = await client.sync(_finding("1"), _finding("2", "low"), os="Windows Server 2019")
++    assert first.status_code == 200, first.text
++    assert first.json() | {"asset_id": ""} == {"asset_id": "", "created": True, "findings_open": 2, "findings_new": 2, "findings_closed": 0}
++    again = (await client.sync(_finding("1"), _finding("2", "low"))).json()
++    assert again == first.json() | {"created": False, "findings_new": 0}
++    page = await client.inventory()
++    assert page["total"] == 1
++    assert page["items"][0]["os"] == "Windows Server 2019", "an omitted OS must not erase the stored one"
++    assert page["items"][0]["open"] == {"critical": 1, "high": 0, "medium": 0, "low": 1, "info": 0}
++
++
++@pytest.mark.asyncio
++async def test_concurrent_first_syncs_create_one_asset(client: Client) -> None:
++    results = await asyncio.gather(*[client.sync(_finding("1")) for _ in range(5)])
++    assert [r.status_code for r in results] == [200] * 5
++    assert sum(r.json()["created"] for r in results) == 1
++    assert (await client.inventory())["total"] == 1
++
++
++@pytest.mark.asyncio
++async def test_a_missing_finding_closes_and_a_returning_one_reopens(client: Client) -> None:
++    asset = await client.sync(_finding("1"), _finding("2"))
++    asset_id = asset.json()["asset_id"]
++    assert (await client.sync(_finding("1"), at=NOW + timedelta(hours=1))).json()["findings_closed"] == 1
++    closed = (await client.http.get(f"/assets/{asset_id}/findings", params={"state": "closed"})).json()
++    assert [f["title"] for f in closed["items"]] == ["Finding 2"]
++    await client.sync(_finding("1"), _finding("2"), at=NOW + timedelta(hours=2))
++    opened = (await client.http.get(f"/assets/{asset_id}/findings")).json()
++    assert opened["total"] == 2
++
++
++@pytest.mark.asyncio
++async def test_an_older_scan_is_refused(client: Client) -> None:
++    await client.sync(_finding("1"))
++    assert (await client.sync(at=NOW - timedelta(days=1))).status_code == 409
++    assert (await client.inventory())["items"][0]["open"]["critical"] == 1
++
++
++@pytest.mark.asyncio
++async def test_what_people_and_intelligence_set_survives(client: Client) -> None:
++    asset_id = (await client.sync(_finding("1", is_exploited=True))).json()["asset_id"]
++    patched = await client.http.patch(
++        f"/assets/{asset_id}", json={"name": "win-01.example.com", "criticality": "critical", "metadata": {"rack": "4"}}
++    )
++    assert patched.status_code == 200, patched.text
++    await client.sync(_finding("1", is_exploited=False))
++    page = await client.inventory()
++    assert page["total"] == 1, "editing a host must not detach it from its scanner"
++    item = page["items"][0]
++    assert item["criticality"] == "critical"
++    assert item["exploited"] == 1
++
++
++@pytest.mark.asyncio
++async def test_order_filters_and_summary(client: Client) -> None:
++    await client.sync(_finding("a", "low"), host="quiet", at=NOW - timedelta(days=30))
++    await client.sync(_finding("b", "critical", cve_id="CVE-2026-0001", metadata={"cves": ["CVE-2026-0001", "CVE-2026-0002"]}), host="bad")
++    await client.sync(_finding("c", "high", is_exploited=True), host="worst")
++    page = await client.inventory()
++    assert [i["name"].split(".")[0] for i in page["items"]] == ["worst", "bad", "quiet"]
++    assert page["summary"] == {
++        "assets": 3,
++        "assets_critical": 1,
++        "assets_exploited": 1,
++        "assets_stale": 1,
++        "open": {"critical": 1, "high": 1, "medium": 0, "low": 1, "info": 0},
++    }
++    for params, expected in (
++        ({"q": "cve-2026-0002"}, ["bad"]),
++        ({"q": "%"}, []),
++        ({"severity": "high"}, ["worst"]),
++        ({"exploited": True}, ["worst"]),
++        ({"stale": True}, ["quiet"]),
++        ({"limit": 1, "offset": 1}, ["bad"]),
++    ):
++        got = await client.inventory(**params)
++        assert [i["name"].split(".")[0] for i in got["items"]] == expected, params
++        assert got["summary"] == page["summary"], "the summary describes the tenant, not the filter"
++    assert (await client.inventory(limit=1))["total"] == 3
++
++
++@pytest.mark.asyncio
++async def test_tenants_do_not_see_each_other(client: Client) -> None:
++    asset_id = (await client.sync(_finding("1"))).json()["asset_id"]
++    client.be(_user(OTHER))
++    assert (await client.inventory())["summary"]["assets"] == 0
++    assert (await client.http.get(f"/assets/{asset_id}/findings")).status_code == 404
++    assert (await client.sync(_finding("1"))).json()["created"] is True
++
++
++@pytest.mark.asyncio
++async def test_the_sync_scope_opens_the_feed_and_nothing_else(client: Client) -> None:
++    assert "assets:sync" in VALID_SCOPES
++    client.be(_user(TENANT, "api_service", ["assets:sync"]))
++    asset_id = (await client.sync(_finding("1"))).json()["asset_id"]
++    for path in ("/assets/inventory", "/assets", "/assets/vulnerabilities", f"/assets/{asset_id}", f"/assets/{asset_id}/findings"):
++        assert (await client.http.get(path)).status_code == 403, path
++    assert (await client.http.delete(f"/assets/{asset_id}")).status_code == 403
++    client.be(_user(TENANT, "viewer"))
++    assert (await client.http.get("/assets/inventory")).status_code == 200
++    assert (await client.sync(_finding("1"))).status_code == 403
++
++
++@pytest.mark.asyncio
++async def test_bad_input_is_refused(client: Client) -> None:
++    assert (await client.sync(_finding("1"), _finding("1"))).status_code == 422
++    assert (await client.sync(_finding("1", "urgent"))).status_code == 422
++
++
++@pytest.mark.asyncio
++async def test_the_crud_routes_answer(client: Client) -> None:
++    """They returned 500 after storing the row, so a retry stored it twice."""
++    made = await client.http.post("/assets", json={"name": "db-1", "metadata": {"rack": "4"}})
++    assert made.status_code == 201, made.text
++    assert made.json()["metadata"] == {"rack": "4"}
++    vuln = await client.http.post(
++        "/assets/vulnerabilities", json={"asset_id": made.json()["id"], "title": "x", "source": "manual", "cve_id": "CVE-2026-0003"}
++    )
++    assert vuln.status_code == 201, vuln.text
++    assert len((await client.http.get("/assets")).json()) == 1
++    assert len((await client.http.get("/assets/vulnerabilities")).json()) == 1
++    assert (await client.inventory())["total"] == 0, "a hand-made row was never scanned"

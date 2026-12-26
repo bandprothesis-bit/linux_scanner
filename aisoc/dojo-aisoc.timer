@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy scanned machines and findings from DefectDojo to AiSOC every 4 hours
+
+[Timer]
+# the 04:30 run follows the Linux agents' 03:30-04:15 uploads
+OnCalendar=*-*-* 00/4:30:00
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

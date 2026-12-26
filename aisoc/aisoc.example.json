@@ -1,0 +1,21 @@
+{
+  "_comment": "DefectDojo -> AiSOC. Copy to /etc/vulnagent/aisoc.json (mode 0600: it holds two keys). Keys starting with _ are ignored.",
+
+  "defectdojo_url": "https://defectdojo.example.local:8443",
+  "_defectdojo_token": "API v2 key of a DefectDojo user that is authorized on your organizations. Can also be given as env DD_API_TOKEN.",
+  "defectdojo_token": "",
+  "_defectdojo_ca_file": "Your internal CA, for example /etc/vulnagent/defectdojo-ca.crt",
+  "defectdojo_ca_file": "",
+
+  "aisoc_url": "http://127.0.0.1:8000",
+  "_aisoc_api_key": "Created by setup.sh --new-key. It can only upload assets. Can also be given as env AISOC_API_KEY.",
+  "aisoc_api_key": "",
+  "aisoc_ca_file": "",
+
+  "_engagements": "DefectDojo assets with one of these engagements are treated as machines",
+  "engagements": ["vulnagent", "hardening", "ai-agents", "defender"],
+  "_minimum_severity": "Info | Low | Medium | High | Critical",
+  "minimum_severity": "Low",
+  "allow_http": false,
+  "timeout": 120
+}

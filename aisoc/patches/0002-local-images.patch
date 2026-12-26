@@ -1,0 +1,28 @@
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 6a6d8c54..68bf7062 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -404,8 +404,9 @@ services:
+         # source-built images; make up fills it from the VERSION file, the
+         # same value publish-images.yml passes at release build time.
+         AISOC_VERSION: ${AISOC_BUILD_VERSION:-}
+-    image: ghcr.io/beenuar/aisoc-core-api:${AISOC_VERSION:-latest}
+-    pull_policy: ${AISOC_PULL_POLICY:-missing}
++    # built from this patched checkout, never pulled
++    image: linux-scanner/aisoc-api:24.5.0-assets1
++    pull_policy: never
+     container_name: aisoc-api
+     depends_on:
+       postgres:
+@@ -2107,8 +2108,9 @@ services:
+     build:
+       context: .
+       dockerfile: apps/web/Dockerfile
+-    image: ghcr.io/beenuar/aisoc-web:${AISOC_VERSION:-latest}
+-    pull_policy: ${AISOC_PULL_POLICY:-missing}
++    # built from this patched checkout, never pulled
++    image: linux-scanner/aisoc-web:24.5.0-assets1
++    pull_policy: never
+     container_name: aisoc-web
+     depends_on:
+       - api

@@ -1,0 +1,15 @@
+[Unit]
+Description=Copy scanned machines and findings from DefectDojo to AiSOC
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dojo-aisoc -c /etc/vulnagent/aisoc.json
+# exit 1 = at least one machine failed (details in the journal)
+Nice=10
+TimeoutStartSec=3h
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true

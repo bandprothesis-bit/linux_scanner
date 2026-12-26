@@ -1,0 +1,59 @@
+diff --git a/scripts/resolve_port_conflicts.py b/scripts/resolve_port_conflicts.py
+index c3fd0315..47b028fb 100755
+--- a/scripts/resolve_port_conflicts.py
++++ b/scripts/resolve_port_conflicts.py
+@@ -43,6 +43,7 @@ port changes nothing about how the stack talks to itself.
+ from __future__ import annotations
+ 
+ import argparse
++import errno
+ import pathlib
+ import re
+ import socket
+@@ -139,7 +140,10 @@ def _listening(port: int) -> bool:
+         try:
+             with socket.socket(family, socket.SOCK_STREAM) as probe:
+                 probe.bind((addr, port))
+-        except OSError:
++        except OSError as exc:
++            # A host with IPv6 turned off cannot hold a port on ::1.
++            if exc.errno in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
++                continue
+             return True
+         except Exception:  # noqa: BLE001 — no IPv6 on this host, say
+             continue
+@@ -296,10 +300,15 @@ def render(moves: list[tuple[int, str, int, int]]) -> str:
+         lines.append(f"  # {service}: {notes} (the ports not listed here were free and are unchanged)")
+         lines.append(f"  {service}:")
+         lines.append("    ports: !override")
++        # The same bind address as docker-compose.yml. Without one, Docker
++        # publishes a moved datastore on every interface of the host.
++        bind = "${AISOC_BIND_ADDR:-127.0.0.1}"
++        if service == "web":
++            bind = "${AISOC_CONSOLE_BIND_ADDR:-" + bind + "}"
+         # Every port this service publishes, in the order the inventory
+         # lists them, with the moved ones substituted.
+         for host, container in published.get(service, []):
+-            lines.append(f'      - "{by_container.get(container, host)}:{container}"')
++            lines.append(f'      - "{bind}:{by_container.get(container, host)}:{container}"')
+     return "\n".join(lines) + "\n"
+ 
+ 
+@@ -330,7 +339,7 @@ def _self_test() -> int:
+ 
+     rendered = render([(5432, "postgres", 5432, 15432)])
+     results.append(("the overlay uses ports: !override", "ports: !override" in rendered))
+-    results.append(("the overlay publishes the new port", '"15432:5432"' in rendered))
++    results.append(("the overlay publishes the new port", '"${AISOC_BIND_ADDR:-127.0.0.1}:15432:5432"' in rendered))
+     results.append(("the inventory parses out of doctor.sh", len(inventory()) >= 16))
+ 
+     # A service publishing two ports with both taken. One block per move
+@@ -354,7 +363,7 @@ def _self_test() -> int:
+         one = [(ports[0][0], service, ports[0][1], 15999)]
+         text_one = render(one)
+         results.append(
+-            ("a port that did not move is still published", f'"{host_kept}:{container_kept}"' in text_one),
++            ("a port that did not move is still published", f':{host_kept}:{container_kept}"' in text_one),
+         )
+ 
+     for label, ok in results:
