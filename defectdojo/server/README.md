@@ -276,6 +276,7 @@ Python settings that have no variable go into `extra_settings/` (see the README 
 | Problem | Cause and fix |
 |---|---|
 | `Bad Request (400)` in the browser | The name in the address bar isn't in `DD_ALLOWED_HOSTS`. Add it in `.env`, then `docker compose up -d`. |
+| `502 Bad Gateway` for more than a few minutes | The web container has an old address of DefectDojo: `docker compose restart nginx`. If that doesn't help, read `docker compose logs --tail 60 uwsgi`. |
 | `CSRF verification failed` when logging in | The address isn't in `DD_CSRF_TRUSTED_ORIGINS` (with `https://` and `:8443`). |
 | `setup.sh`: `the initializer failed` | Read the log it prints. A full disk or too little memory are the usual causes. |
 | `toomanyrequests` while downloading | Docker Hub's rate limit for anonymous downloads. Run `docker login` with a free Docker account, or use a registry mirror. |
