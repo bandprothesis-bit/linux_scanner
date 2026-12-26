@@ -93,7 +93,7 @@ For many machines, distribute `defectdojo-ca.crt` with Group Policy (*Computer C
 
 The CA can sign certificates for any name, so keep `ca/ca.key` on the server only. It never leaves the `ca` folder and isn't mounted into any container.
 
-After its first upload, each machine appears under *Assets → All Assets*, in the organization *Linux servers* or *Windows servers*. Open a machine's *Engagements* tab to see its scan (`vulnagent`), hardening check (`hardening`) and AI agent scan (`ai-agents`) separately. To see one of them for all machines, bookmark a tag filter, for example `https://dojo.example.local:8443/finding/open?tags=hardening` or `...?tags=ai-agent`.
+After its first upload, each machine appears under *Assets → All Assets*, in the organization *Linux servers* or *Windows servers*. Open a machine's *Engagements* tab to see its scan (`vulnagent`), hardening check (`hardening`) and AI agent scan (`ai-agents`) separately. To see the AI agent findings of all machines, open *Findings → AI-Agents*. For the others, bookmark a tag filter, for example `https://dojo.example.local:8443/finding/open?tags=hardening`.
 
 DefectDojo 3 calls products *assets* and product types *organizations*. The API and the agents' settings keep the old names (`product_type`, `product_name`, `-ProductType`).
 
@@ -201,6 +201,8 @@ What is hidden, and how to bring it back:
 | Sidebar links *Support* and *Upgrade to Pro* | a CSS rule in a copy of `datatables-dd.css` | `BRANDING_HIDE_SUPPORT=false` in `.env`, then `./setup.sh --branding` |
 | Pro banner and *Book a Pro demo* in the user menu | `DD_OS_MESSAGE_ENABLED=False` | set it to `True` in `.env`, then `docker compose up -d` |
 | GitHub star prompt | `DD_GITHUB_STAR_PROMPT_ENABLED=False` | set it to `True` in `.env`, then `docker compose up -d` |
+
+*Findings → AI-Agents* is added by `setup.sh` as well: it lists the open findings with the tag `ai-agent`. So is *Machines* on the dashboard: the number of assets that the signed-in user may see. To remove both, put a `#` before the `_include(...)` line in `extra_settings/local_settings.py`, then run `sudo ./setup.sh`. They are added again to each DefectDojo version at start, so an upgrade needs nothing extra.
 
 The links are only hidden: the support page still opens if someone types its address. Your files stay out of git (see `.gitignore`), and `backup.sh` saves them. If a `docker-compose.override.yml` of your own already exists, `setup.sh` leaves it alone and prints the lines to add to it. Details: [branding/README.md](branding/README.md).
 

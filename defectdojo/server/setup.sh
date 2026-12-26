@@ -225,6 +225,36 @@ apply_branding() {
     echo "$after" > "$gen/applied"
 }
 
+# ---------------------------------------------------------------- menu
+# "AI-Agents" in the Findings menu and "Machines" on the dashboard: extra_settings/vulnagent_menu.py,
+# loaded by one line in local_settings.py. Your own settings in that file stay.
+apply_menu() {
+    local f=extra_settings/local_settings.py
+    [ -f extra_settings/vulnagent_menu.py ] || { echo "   AI-Agents and Machines not added: extra_settings/vulnagent_menu.py is missing here"; return 0; }
+    if ! grep -qs 'vulnagent_menu\.py' "$f"; then
+        [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
+        cat >> "$f" <<'PY'
+# added by setup.sh: "AI-Agents" in the menu, "Machines" on the dashboard. To remove them, put a # before the include line.
+from split_settings.tools import include as _include, optional as _optional
+_include(_optional("vulnagent_menu.py"))
+PY
+        chmod 644 "$f"
+    fi
+    chmod 644 extra_settings/vulnagent_menu.py
+    echo "   Findings menu: AI-Agents; dashboard: Machines"
+}
+
+# DefectDojo reads extra_settings/ only when it starts. Is the running one older than the files?
+settings_changed() {
+    local f
+    [ -n "$(docker compose ps -q uwsgi 2>/dev/null)" ] || return 1
+    for f in extra_settings/*.py; do
+        [ -f "$f" ] || continue
+        docker compose exec -T uwsgi cat "/app/dojo/settings/${f##*/}" 2>/dev/null </dev/null | cmp -s - "$f" || return 0
+    done
+    return 1
+}
+
 # ---------------------------------------------------------------- 1. Docker
 if ! docker compose version >/dev/null 2>&1; then
     if [ "$INSTALL_DOCKER" -eq 1 ]; then
@@ -388,8 +418,11 @@ if [ "$PULL" -eq 1 ]; then
 fi
 say "logo and menu (branding/)"
 apply_branding
+apply_menu
 say "starting"
+restart=0; if settings_changed; then restart=1; fi
 docker compose up -d
+if [ "$restart" -eq 1 ]; then docker compose restart uwsgi celeryworker celerybeat; fi
 if [ "$BRANDING_CHANGED" -eq 1 ]; then docker compose up -d --force-recreate --no-deps nginx >/dev/null; fi
 
 say "waiting for the database setup (the first start takes 3 to 5 minutes)"
