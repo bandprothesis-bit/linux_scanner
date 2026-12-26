@@ -1,0 +1,11 @@
+[Unit]
+Description=Add exploit data to DefectDojo findings daily
+
+[Timer]
+# after the agents' uploads (from 03:30) and the Defender import (05:15)
+OnCalendar=*-*-* 06:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

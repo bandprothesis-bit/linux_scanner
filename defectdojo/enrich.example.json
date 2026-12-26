@@ -1,0 +1,24 @@
+{
+  "_comment": "Exploit data for DefectDojo findings. install-enrich.sh copies this to /etc/enrich-dojo/enrich.json, readable by root and the job only (it holds a token). Keys starting with _ are ignored.",
+
+  "_url": "DefectDojo base URL, without /api/v2",
+  "url": "https://defectdojo.example.local:8443",
+  "_api_token": "API v2 key of a DefectDojo user that may edit findings, see ENRICH.md. Can also come from env DD_API_TOKEN.",
+  "api_token": "",
+  "_ca_file": "Your DefectDojo CA certificate. A name without a folder is looked up next to this file (install-enrich.sh --ca sets it).",
+  "ca_file": "",
+  "verify_tls": true,
+
+  "_tags": "Only findings with one of these tags. [] = every open finding, also from other tools.",
+  "tags": ["vulnagent", "defender"],
+  "_epss_threshold": "0.1 = a 10% chance of exploitation in the next 30 days. From here on a finding is at least priority 2.",
+  "epss_threshold": 0.1,
+
+  "use_exploitdb": true,
+  "_use_msrc": "Microsoft's list: which CVEs a missing KB fixes, and whether they are exploited",
+  "use_msrc": true,
+  "msrc_months": 3,
+  "cache_dir": "/var/cache/enrich-dojo",
+  "_max_cache_days": "If a list cannot be downloaded, its saved copy is used for this many days. After that the job stops without changing anything.",
+  "max_cache_days": 7
+}
