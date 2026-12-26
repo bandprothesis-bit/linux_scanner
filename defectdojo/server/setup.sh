@@ -442,6 +442,8 @@ if command -v curl >/dev/null; then
     for i in $(seq 1 60); do
         code=$(curl -sk -o /dev/null -w '%{http_code}' "$url" || true)
         case "$code" in 200|302) break ;; esac
+        # still 502 after a minute: nginx may have an old address of uwsgi, which it reads only at start
+        if [ "$i" -eq 12 ] && [ "$code" = 502 ]; then docker compose restart nginx || true; fi
         sleep 5
     done
     case "${code:-}" in 200|302) echo "DefectDojo answers ($url: HTTP $code)" ;; *) echo "WARNING: $url answered '${code:-nothing}' after 5 minutes: docker compose logs uwsgi nginx" ;; esac

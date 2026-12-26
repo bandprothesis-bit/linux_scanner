@@ -61,8 +61,11 @@ services:
     restart: unless-stopped
     logging: *logging
     depends_on:
+      # nginx looks up uwsgi's address only when it starts. "restart: true" restarts it whenever
+      # Compose restarts or recreates uwsgi; otherwise it can keep an old address and answer 502.
       uwsgi:
         condition: service_started
+        restart: true
     environment:
       USE_TLS: "${DD_HTTPS:-true}"
       GENERATE_TLS_CERTIFICATE: "false"
