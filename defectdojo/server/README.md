@@ -5,7 +5,7 @@ A ready-to-run DefectDojo for the Linux and Windows agents: one folder, one comm
 - **Pinned version:** DefectDojo 3.5.200, with the PostgreSQL 18 and Valkey images that release uses. Upgrades happen when you change `DD_VERSION`.
 - **No default passwords:** `setup.sh` writes random secrets to `.env`. Compose refuses to start without them; DefectDojo's own file falls back to secrets that are public.
 - **HTTPS out of the box:** a certificate from a local CA that `setup.sh` creates, or your own certificate. Port 8080 redirects to 8443.
-- **API user for the agents:** `vulnagent`, with the global role Maintainer (it creates one asset per machine), and its API key printed at the end.
+- **API user for the agents:** `vulnagent`, which can upload into the organizations *Linux servers* and *Windows servers* and creates one asset per machine there. Its API key is printed at the end.
 - **Images from Docker Hub.** DefectDojo's file pulls through `registry.defectdojo.com`, which logs each pull with your IP address for DefectDojo's sales contact.
 - **Ready for production use:** health checks, restart after a reboot, log rotation, and `backup.sh` and `restore.sh`.
 
@@ -84,6 +84,7 @@ Run these in the folder, as root.
 | Restart after changing `.env` | `docker compose up -d` |
 | Reset the admin password | `docker compose exec uwsgi ./manage.py changepassword admin` |
 | Print the agents' API key again | `./setup.sh --agent-token` |
+| Let the agents upload into another organization | `./setup.sh --organization "Site B servers"` (created if missing) |
 | Replace the agents' API key | `./setup.sh --new-agent-token` (the old one stops working) |
 | New server certificate (it lasts 825 days) | `./setup.sh --renew-cert` |
 
@@ -187,7 +188,7 @@ Python settings that have no variable go into `extra_settings/` (see the README 
 ## Security notes
 
 - **Docker bypasses the host firewall.** Ports that Docker publishes are not blocked by `ufw` or firewalld rules. To limit who can reach DefectDojo, use the network's firewall, a cloud security group, rules in iptables' `DOCKER-USER` chain, or `DD_BIND_ADDRESS`.
-- **Rights of the `vulnagent` user.** It has the global role Maintainer, which can create, change and delete assets, findings and engagements. If a machine with the key is lost, replace the key with `./setup.sh --new-agent-token`: the old key stops working at once. Then update the agents with the new one.
+- **Rights of the `vulnagent` user.** It is an ordinary user without staff rights. It can see, add and change assets, engagements and findings in the organizations it belongs to, but not delete them, and it has no access to other organizations. If a machine with the key is lost, replace the key with `./setup.sh --new-agent-token`: the old key stops working at once. Then update the agents with the new one.
 - **The admin password** printed by `setup.sh` is also in `.env`. Change it after the first login. The one in `.env` is only used on the very first start.
 - **Changing the registry.** `DD_IMAGE_REGISTRY=registry.defectdojo.com` pulls through DefectDojo's registry instead. It avoids Docker Hub's rate limits, but logs your pulls.
 

@@ -25,13 +25,16 @@ Usage: sudo ./setup.sh [options]
   --renew-cert       Issue a new server certificate from the local CA (keeps the CA).
   --agent-token      Only print the API key of the "vulnagent" user again.
   --new-agent-token  Replace that key with a new one (the old key stops working).
+  --organization NAME  Let the agents upload into this organization too, and create it if
+                     missing. Changes nothing else; repeat it for several. "Linux servers"
+                     and "Windows servers" are always set up.
   --no-agent-user    Don't create the "vulnagent" API user.
   --no-pull          Don't download the images (they were loaded with docker load).
   -h, --help         This help.
 EOF
 }
 
-HOST=""; HTTP=0; INSTALL_DOCKER=0; RENEW=0; TOKEN_ONLY=0; NEW_TOKEN=0; AGENT_USER=1; PULL=1
+HOST=""; HTTP=0; INSTALL_DOCKER=0; RENEW=0; TOKEN_ONLY=0; NEW_TOKEN=0; AGENT_USER=1; PULL=1; ORGS=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --host) HOST=${2:?--host needs a value}; shift 2 ;;
@@ -41,6 +44,8 @@ while [ $# -gt 0 ]; do
         --renew-cert) RENEW=1; shift ;;
         --agent-token) TOKEN_ONLY=1; shift ;;
         --new-agent-token) TOKEN_ONLY=1; NEW_TOKEN=1; shift ;;
+        --organization) ORGS="$ORGS${2:?--organization needs a name}"$'\n'; shift 2 ;;
+        --organization=*) ORGS="$ORGS${1#--organization=}"$'\n'; shift ;;
         --no-agent-user) AGENT_USER=0; shift ;;
         --no-pull) PULL=0; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -57,23 +62,26 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 # random string of letters and digits (safe in .env, URLs and shell)
 rand() { local s=""; while [ ${#s} -lt "$1" ]; do s+=$(head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9'); done; printf '%s' "${s:0:$1}"; }
 
-# the agent API user: get or create, Maintainer globally (it creates one product per machine)
+# The agent API user: get or create. It is an ordinary user (not staff) that belongs to the
+# organizations the agents upload into. Open-source DefectDojo 3 ignores roles, so this
+# membership is what lets it create one asset per machine there, and nowhere else.
 agent_token() {
-    docker compose exec -T -e "VULNAGENT_NEW_TOKEN=$NEW_TOKEN" uwsgi python manage.py shell 2>/dev/null <<'PY' | sed -n 's/^VULNAGENT_TOKEN=//p'
+    docker compose exec -T -e "VULNAGENT_NEW_TOKEN=$NEW_TOKEN" -e "VULNAGENT_ORGS=$ORGS" uwsgi python manage.py shell 2>/dev/null <<'PY' | sed -n 's/^VULNAGENT_TOKEN=//p'
 import os
-from dojo.models import Dojo_User
-from dojo.authorization.models import Global_Role, Role
+from dojo.models import Dojo_User, Product_Type
+from dojo.authorization.models import Global_Role
 from rest_framework.authtoken.models import Token
 u, created = Dojo_User.objects.get_or_create(username="vulnagent", defaults={
     "first_name": "vulnagent", "last_name": "agents", "email": "vulnagent@localhost", "is_active": True})
 if created:
     u.set_unusable_password()
     u.save()
-role = Role.objects.get(name="Maintainer")
-gr, _ = Global_Role.objects.get_or_create(user=u, defaults={"role": role})
-if gr.role_id != role.id:
-    gr.role = role
-    gr.save()
+# earlier versions of this script gave it the global role Maintainer: more than it needs
+Global_Role.objects.filter(user=u, role__name="Maintainer").delete()
+names = ["Linux servers", "Windows servers"] + [n.strip() for n in os.environ["VULNAGENT_ORGS"].splitlines()]
+for name in filter(None, names):
+    org, _ = Product_Type.objects.get_or_create(name=name)
+    org.authorized_users.add(u)
 if os.environ.get("VULNAGENT_NEW_TOKEN") == "1":
     Token.objects.filter(user=u).delete()
 t, _ = Token.objects.get_or_create(user=u)
@@ -97,6 +105,14 @@ if ! docker compose version >/dev/null 2>&1; then
     fi
 fi
 command -v openssl >/dev/null || die "openssl is needed"
+
+if [ -n "$ORGS" ]; then
+    tok=$(agent_token) || true
+    [ -n "$tok" ] || die "could not set up the organizations: is DefectDojo running (docker compose ps)?"
+    printf 'The agents can upload into:\n  Linux servers\n  Windows servers\n'
+    printf '%s' "$ORGS" | sed 's/^/  /'
+    exit 0
+fi
 
 if [ "$TOKEN_ONLY" -eq 1 ]; then
     tok=$(agent_token) || true
@@ -233,7 +249,7 @@ fi
 tok=""
 if [ "$AGENT_USER" -eq 1 ]; then
     tok=$(agent_token) || true
-    [ -n "$tok" ] || echo "WARNING: could not create the vulnagent API user: create it in DefectDojo (Users > Add user, global role Maintainer) and copy its API v2 key"
+    [ -n "$tok" ] || echo "WARNING: could not create the vulnagent API user: run ./setup.sh --agent-token to try again"
 fi
 
 # ---------------------------------------------------------------- 6. summary

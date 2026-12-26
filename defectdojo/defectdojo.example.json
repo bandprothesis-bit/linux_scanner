@@ -6,7 +6,7 @@
   "_api_token": "DefectDojo -> your user (top right) -> API v2 Key. Can also be given as env DD_API_TOKEN.",
   "api_token": "",
 
-  "_product_type": "Created automatically if it does not exist. Use e.g. one per site or department.",
+  "_product_type": "DefectDojo organization. For another name, first run ./setup.sh --organization NAME on the DefectDojo server. Use e.g. one per site or department.",
   "product_type": "Linux servers",
   "_product_name": "One product per machine. {host} = FQDN, {short} = short hostname",
   "product_name": "{host}",

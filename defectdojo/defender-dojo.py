@@ -312,7 +312,7 @@ def upload(dd, c, product, doc):
         timeout=dd.get("timeout", 600), context=dojo_context(dd), retries=2)
     if st not in (200, 201):
         hint = {401: " (wrong DefectDojo API token?)",
-                403: " (the token's user may not create products in this product type)"}.get(st, "")
+                403: " (the token user may not upload into this organization: run ./setup.sh --organization on the DefectDojo server)"}.get(st, "")
         raise RuntimeError("DefectDojo HTTP %d%s: %s" % (st, hint, b.decode("utf-8", "replace")[:500]))
     res = json.loads(b.decode("utf-8") or "{}")
     delta = (res.get("statistics") or {}).get("delta") or {}

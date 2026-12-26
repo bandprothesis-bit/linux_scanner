@@ -69,7 +69,7 @@ sudo nano /etc/vulnagent/defender.json
 ```
 
 - `defectdojo.url`: `http://127.0.0.1:8080` when the connector runs on the DefectDojo server itself.
-- `defectdojo.api_token`: the DefectDojo API v2 key of a user with the global role Maintainer.
+- `defectdojo.api_token`: the DefectDojo API v2 key of the user `vulnagent` (`sudo ./setup.sh --agent-token` on the DefectDojo server). Each customer's organization must exist first: `sudo ./setup.sh --organization "Contoso"`, with the same name as its `product_type`.
 
 ## Add a customer
 

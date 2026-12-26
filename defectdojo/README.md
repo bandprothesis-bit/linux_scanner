@@ -37,7 +37,7 @@ Customers with **Microsoft Defender for Endpoint** can feed the same DefectDojo 
 cd /opt/defectdojo && sudo ./setup.sh --install-docker --host <dns-name-or-ip>
 ```
 
-After 5 to 10 minutes it prints the address (`https://<host>:8443`), the admin password, the API key for the agents (user `vulnagent`, global role Maintainer) and the CA certificate the agents must trust. Details, backups and upgrades: [server/README.md](server/README.md).
+After 5 to 10 minutes it prints the address (`https://<host>:8443`), the admin password, the API key for the agents (user `vulnagent`, which can only upload into *Linux servers* and *Windows servers*) and the CA certificate the agents must trust. Details, backups and upgrades: [server/README.md](server/README.md).
 
 **Firewall:** the machines need to reach the VM on TCP 8443.
 
@@ -97,7 +97,7 @@ Make `my-defectdojo.json` from `defectdojo.example.json`, with your URL and toke
 | Key | Default | Meaning |
 |---|---|---|
 | `url`, `api_token` | – | DefectDojo base URL and API v2 key. The token can also come from env `DD_API_TOKEN`. |
-| `product_type` | `Linux servers` | The organization the machines are grouped in (product type in the API). Created if missing. Use one per site or department, for example. |
+| `product_type` | `Linux servers` | The organization the machines are grouped in (product type in the API). Use one per site or department, for example. For any other name, first run `sudo ./setup.sh --organization "<name>"` on the DefectDojo server. |
 | `product_name` | `{host}` | The asset's name. `{host}` is the FQDN and `{short}` the short hostname. |
 | `close_old_findings` | `true` | Close findings no longer reported. Skipped automatically when the scan had errors, so an OSV timeout does not close everything. |
 | `include_os_managed_libraries` | `true` | Libraries installed by OS packages, tagged `os-managed`. They may be false positives because of distro backports. Set to `false` to leave them out. |

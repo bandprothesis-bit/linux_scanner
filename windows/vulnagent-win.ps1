@@ -1447,7 +1447,7 @@ function Send-ToDefectDojo($Cfg, $HostInfo, $Doc, [bool]$Incomplete, [string]$En
             if (-not $detail -and $resp -is [Net.HttpWebResponse]) {
                 try { $detail = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } catch { }
             }
-            $hint = @{ 401 = ' (wrong API token?)'; 403 = ' (the token user may not import into this product type)'
+            $hint = @{ 401 = ' (wrong API token?)'; 403 = ' (the token user may not upload into this organization: run ./setup.sh --organization on the DefectDojo server)'
                        400 = ' (check that the user may create products)' }[$code]
             throw "DefectDojo returned HTTP $code$hint`n$(Get-Clip "$detail" 2000)"
         }
