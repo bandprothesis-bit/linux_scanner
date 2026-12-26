@@ -1,35 +1,85 @@
-"""Adds "AI-Agents" to the Findings menu: the open findings with the tag ai-agent.
+"""Two additions to DefectDojo's pages, for which it has no setting:
 
-DefectDojo has no setting for its menu. This takes the page template (base.html) of the
-DefectDojo version that is running, each time it starts, adds the link in memory, and lets
-Django find that copy before DefectDojo's own. If a later version changes the menu so that the
-place for the link is not found, the menu stays as DefectDojo ships it.
+- "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
+- "Machines" on the dashboard: how many assets the signed-in user may see.
+
+They are added in memory each time DefectDojo starts, to the page templates of the version that
+is running, and Django finds them before DefectDojo's own. If a later version changes a page so
+that there is no place for an addition, that page stays as DefectDojo ships it.
 
 setup.sh loads this file from local_settings.py. DefectDojo's settings run it in their own
-scope, which is where TEMPLATES comes from.
+scope, which is where TEMPLATES comes from. Django also imports it as a module, for machines().
 """
 import os
 import re
 import sys
 
+# The dashboard extends DefectDojo's own dashboard and puts one tile before the first.
+DASHBOARD = """{% extends "dojo/dashboard.html" %}
+{% block add_styles %}
+    {{ block.super }}
+    @media (min-width: 1400px) {  /* five tiles in one row; DefectDojo's .row is a grid of 12 */
+        .row:has(> .vulnagent-machines) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+        .row:has(> .vulnagent-machines) > div { grid-column: auto; }
+    }
+{% endblock %}
+{% block active_engagements %}
+    {% with machines=vulnagent_machines %}{% if machines is not None %}
+        <div class="col-lg-3 col-md-6 vulnagent-machines">
+            <div class="stat-card stat-card--blue">
+                <div class="stat-card-body">
+                    <div class="stat-card-icon"><i class="fa-solid fa-desktop"></i></div>
+                    <div class="stat-card-content">
+                        <span class="stat-card-value">{{ machines }}</span>
+                        <span class="stat-card-label">Machines</span>
+                    </div>
+                </div>
+                <a href="{% url 'product' %}" class="stat-card-link">
+                    <span>View Machines</span>
+                    <i class="fa-solid fa-arrow-right"></i>
+                </a>
+            </div>
+        </div>
+    {% endif %}{% endwith %}
+    {{ block.super }}
+{% endblock %}
+"""
 
-def _add_ai_agents(templates):
+
+def machines(request):
+    """Context processor. The count runs only on a page that shows it."""
+    def count():
+        try:
+            from dojo.product.queries import get_authorized_products  # noqa: PLC0415
+            return get_authorized_products("view", user=request.user).distinct().count()
+        except (ImportError, AttributeError, TypeError) as e:  # a later version changed this
+            print(f"vulnagent_menu: can't count the machines: {e!r}", file=sys.stderr)
+            return None
+    return {"vulnagent_machines": count}
+
+
+def _add(templates):
     # the link is a copy of the one to "Risk Accepted Findings", so it looks the same
     beside = re.compile(
         r"""^([ \t]*)<a href="\{% url 'accepted_findings' %\}"([^>\n]*)>[^\n]*</a>[ \t]*\n""", re.M)
     link = r"""\g<0>\1<a href="{% url 'open_findings' %}?tags=ai-agent"\2>AI-Agents</a>""" + "\n"
+    pages = {"dojo/dashboard.html": DASHBOARD}
     try:
         with open(os.path.join(templates[0]["DIRS"][0], "base.html"), encoding="utf-8") as f:
             page, found = beside.subn(link, f.read(), count=1)
-        if not found:
+        if found:
+            pages["base.html"] = page
+        else:
             print("vulnagent_menu: no place for AI-Agents in this DefectDojo's menu", file=sys.stderr)
-            return
-        loaders = templates[0]["OPTIONS"]["loaders"]
+        options = templates[0]["OPTIONS"]
+        loaders = options["loaders"]
         if loaders[0][0] == "django.template.loaders.cached.Loader":  # always, except in debug mode
             loaders = loaders[0][1]
-        loaders.insert(0, ("django.template.loaders.locmem.Loader", {"base.html": page}))
+        options["context_processors"].append("dojo.settings.vulnagent_menu.machines")
+        loaders.insert(0, ("django.template.loaders.locmem.Loader", pages))
     except (OSError, LookupError, TypeError, AttributeError) as e:
-        print(f"vulnagent_menu: AI-Agents not added to the menu: {e!r}", file=sys.stderr)
+        print(f"vulnagent_menu: nothing added to DefectDojo's pages: {e!r}", file=sys.stderr)
 
 
-_add_ai_agents(TEMPLATES)  # noqa: F821
+if "TEMPLATES" in globals():
+    _add(TEMPLATES)  # noqa: F821

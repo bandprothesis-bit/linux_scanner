@@ -226,22 +226,22 @@ apply_branding() {
 }
 
 # ---------------------------------------------------------------- menu
-# "AI-Agents" in the Findings menu: extra_settings/vulnagent_menu.py, loaded by one line in
-# local_settings.py. Your own settings in that file stay.
+# "AI-Agents" in the Findings menu and "Machines" on the dashboard: extra_settings/vulnagent_menu.py,
+# loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
-    [ -f extra_settings/vulnagent_menu.py ] || { echo "   AI-Agents not added: extra_settings/vulnagent_menu.py is missing here"; return 0; }
+    [ -f extra_settings/vulnagent_menu.py ] || { echo "   AI-Agents and Machines not added: extra_settings/vulnagent_menu.py is missing here"; return 0; }
     if ! grep -qs 'vulnagent_menu\.py' "$f"; then
         [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
         cat >> "$f" <<'PY'
-# added by setup.sh: "AI-Agents" in the Findings menu. To remove it, put a # before the include line.
+# added by setup.sh: "AI-Agents" in the menu, "Machines" on the dashboard. To remove them, put a # before the include line.
 from split_settings.tools import include as _include, optional as _optional
 _include(_optional("vulnagent_menu.py"))
 PY
         chmod 644 "$f"
     fi
     chmod 644 extra_settings/vulnagent_menu.py
-    echo "   Findings menu: AI-Agents"
+    echo "   Findings menu: AI-Agents; dashboard: Machines"
 }
 
 # DefectDojo reads extra_settings/ only when it starts. Is the running one older than the files?
