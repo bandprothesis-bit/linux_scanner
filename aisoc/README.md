@@ -17,7 +17,8 @@ AiSOC 24.5.0 has no page for assets, and its asset API answers with an error. Th
 
 ## What you need
 
-- A Linux server with 8 GB of memory and 20 GB of free disk for AiSOC alone. Use a VM of its own: AiSOC can start on a server where another program holds one of its ports (Redis, PostgreSQL), but the next `make up` then fails.
+- A Linux server with 8 GB of memory and a 60 GB disk for AiSOC alone. The installation itself takes about 21 GB, and `setup.sh` asks for 30 GB free before it starts. Use a VM of its own: AiSOC can start on a server where another program holds one of its ports (Redis, PostgreSQL), but the next `make up` then fails.
+  Ubuntu Server often gives the system only half of the disk. If `sudo vgs` shows free space, use it: `sudo lvextend -r -l +100%FREE /dev/ubuntu-vg/ubuntu-lv`.
 - IPv6 not disabled in the kernel (`ipv6.disable=1`). Turning it off with `sysctl` is fine.
 - Docker with Compose v2, `git`, `make` and Python 3.9 or later.
 - HTTPS access from that server to your DefectDojo (TCP 8443).
@@ -28,7 +29,13 @@ AiSOC 24.5.0 has no page for assets, and its asset API answers with an error. Th
 sudo ./aisoc/setup.sh
 ```
 
-This downloads the pinned AiSOC release to `/opt/aisoc`, checks its commit, applies the patches, builds the two changed images (`api` and `web`) and starts AiSOC. At the end AiSOC prints the administrator's password once. Save it.
+This downloads the pinned AiSOC release to `/opt/aisoc`, checks its commit, applies the patches, builds the two changed images (`api` and `web`) and starts AiSOC. At the end AiSOC prints the administrator's password once. Save it. The account is `admin@aisoc.internal`.
+
+If the script stops, for example because the disk is full, fix the cause and run it again. If you lost the password, set a new one:
+
+```bash
+cd /opt/aisoc && sudo make bootstrap ARGS=--reset-password
+```
 
 The console listens on `http://localhost:3000` on the server only. To open it to your colleagues, put a reverse proxy with HTTPS in front of it. Don't set `AISOC_BIND_ADDR` to a public address: that also exposes the databases.
 
@@ -39,6 +46,8 @@ The console listens on `http://localhost:3000` on the server only. To open it to
 ```bash
 sudo ./aisoc/setup.sh --new-key
 ```
+
+It asks for the AiSOC administrator's email and password, not a DefectDojo login.
 
 **DefectDojo**, a user for reading:
 
