@@ -58,10 +58,11 @@ STATUS = {  # how each page of DefectDojo 3.5.200 shows it
 }
 
 
+FINDING_GROUPS = """{% block content %}\n    {% include "dojo/finding_groups_list_snippet.html" %}\n{% endblock %}\n"""
 ENDPOINTS = "<h3>{{ name }}</h3>\n            {% if locations %}\n<table>{% endif %}\n{% if locations %}x{% endif %}\n"
 
 
-def load(page, status=STATUS, endpoints=ENDPOINTS):
+def load(page, status=STATUS, endpoints=ENDPOINTS, finding_groups=FINDING_GROUPS):
     """Run the file as DefectDojo's settings do; return the loaders and what it logged."""
     with tempfile.TemporaryDirectory() as d:
         if page is not None:
@@ -69,7 +70,7 @@ def load(page, status=STATUS, endpoints=ENDPOINTS):
                 f.write(page)
         os.mkdir(os.path.join(d, "dojo"))
         os.mkdir(os.path.join(d, "dojo", "url"))
-        for name, text in {**status, "url/list.html": endpoints}.items():
+        for name, text in {**status, "url/list.html": endpoints, "finding_groups_list.html": finding_groups}.items():
             with open(os.path.join(d, "dojo", name), "w", encoding="utf-8") as f:
                 f.write(text)
         inner = ["filesystem", "app_directories"]
@@ -90,7 +91,8 @@ class MenuTest(unittest.TestCase):
         self.assertIn("vulnagent_machines", loaders[0][1]["dojo/dashboard.html"])
         self.assertEqual(loaders[1:], ["filesystem", "app_directories"])
         self.assertEqual(processors, ["other", "dojo.settings.vulnagent_menu.machines",
-                                      "dojo.settings.vulnagent_menu.critical_machines"])
+                                      "dojo.settings.vulnagent_menu.critical_machines",
+                                      "dojo.settings.vulnagent_menu.group_findings"])
         self.assertEqual(log, "")
 
     def test_replaces_the_endpoints_menu_with_one_link(self):
@@ -170,6 +172,26 @@ class MenuTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as log:
             self.assertIsNone(module["critical_machines"](None)["vulnagent_critical_machines"]())
         self.assertIn("can't list", log.getvalue())
+
+    def test_reports_the_findings_of_the_groups(self):
+        pages = load("")[0][0][1]
+        self.assertEqual(pages["dojo/finding_groups_list.html"],
+                         FINDING_GROUPS.replace("dojo/finding_groups_list_snippet.html", "vulnagent/group_findings.html"))
+        report = pages["vulnagent/group_findings.html"]
+        self.assertIn("vulnagent_group_findings", report)
+        # DefectDojo's own list: below the report, and alone when there is no report
+        self.assertEqual(report.count('{% include "dojo/finding_groups_list_snippet.html" %}'), 2)
+
+    def test_leaves_an_unknown_finding_groups_page_alone(self):
+        loaders, _, log = load("", finding_groups="other")
+        self.assertNotIn("dojo/finding_groups_list.html", loaders[0][1])
+        self.assertIn("no place for the findings of the groups", log)
+
+    def test_query_failure_hides_the_report(self):
+        module = runpy.run_path(MENU)
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            self.assertIsNone(module["group_findings"](None)["vulnagent_group_findings"]())
+        self.assertIn("can't report", log.getvalue())
 
     def test_renames_the_organizations(self):
         labels = types.ModuleType("dojo.organization.labels")

@@ -1,4 +1,4 @@
-"""Ten changes to DefectDojo's pages, for which it has no setting:
+"""Eleven changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - Only "Active Engagements" in the Engagements menu. The pages of the other entries still open by
@@ -18,6 +18,9 @@
   the pages changes: the engagement stays active, and the API still says "In Progress".
 - The machines with open Critical or High vulnerabilities on Vulnerable Endpoints. The
   agents report assets and findings, not endpoints, so that page would stay empty.
+- The findings of each group of machines, counted by severity, on Open, All and Closed Findings
+  Groups. DefectDojo means something else there: sets of findings that somebody put together by
+  hand. The agents make none, so those pages would stay empty. Such sets still show, below ours.
 
 They are made in memory each time DefectDojo starts, to the page templates of the version that
 is running, and Django finds them before DefectDojo's own. If a later version changes a page so
@@ -25,8 +28,8 @@ that there is no place for a change, that part stays as DefectDojo ships it.
 
 setup.sh loads this file from local_settings.py. DefectDojo's settings run it in their own
 scope, which is where TEMPLATES and INSTALLED_APPS come from. Django also imports it as a module:
-as an app, for rename_organizations(), and for machines(), critical_machines() and
-engagement_status().
+as an app, for rename_organizations(), and for machines(), critical_machines(), group_findings()
+and engagement_status().
 """
 import os
 import re
@@ -141,6 +144,101 @@ def critical_machines(request):
     return {"vulnagent_critical_machines": page}
 
 
+# In place of "No finding groups found.": one row for each group of machines. DefectDojo's own list
+# follows if it has something to show, or if somebody is searching in it.
+GROUP_FINDINGS = """{% load i18n %}{% with report=vulnagent_group_findings %}{% if report is not None %}
+<div class="panel panel-default"><div class="panel-heading tight">
+    <h3><i class="fa-solid fa-bug dd-card-icon" aria-hidden="true"></i>{{ filter_name }} Findings by {{ labels.ORG_LABEL }}</h3>
+</div></div>
+{% if report.rows.paginator.count %}
+    <div class="clearfix">{% include "dojo/paging_snippet.html" with page=report.rows prefix="groups_" page_size=True %}</div>
+    <div class="table-responsive panel panel-default">
+        <table id="vulnagent-group-findings" class="table table-condensed table-striped table-hover">
+            <thead><tr>
+                <th scope="col">{{ labels.ORG_LABEL }}</th>
+                <th scope="col" class="text-center">Machines</th>
+                {% for severity in report.severities %}<th scope="col" class="text-center">{{ severity }}</th>
+                {% endfor %}<th scope="col" class="text-center">Total</th>
+                <th scope="col" class="text-center">Known exploited</th>
+                <th scope="col" class="text-center">Hardening</th>
+                <th scope="col">Last scan</th>
+            </tr></thead>
+            <tbody>
+            {% for g in report.rows %}<tr>
+                {# not to the group's own page: it refuses users who may see only some of its machines #}
+                <td><a href="{% url 'product' %}?prod_type={{ g.group }}"><b>{{ g.group_name }}</b></a></td>
+                <td class="text-center"><a href="{% url 'product' %}?prod_type={{ g.group }}">{{ g.machines }}</a></td>
+                {% for severity, count in g.counts %}<td class="text-center">{% if count %}<a href="{{ g.findings }}&amp;severity={{ severity }}"><span class="label severity severity-{{ severity }}">{{ count }}</span></a>{% else %}0{% endif %}</td>
+                {% endfor %}<td class="text-center">{% if g.total %}<a href="{{ g.findings }}"><b>{{ g.total }}</b></a>{% else %}0{% endif %}</td>
+                <td class="text-center">{% if g.exploited %}<a href="{{ g.findings }}&amp;known_exploited=true"><b>{{ g.exploited }}</b></a>{% else %}0{% endif %}</td>
+                <td class="text-center">{% if g.hardening %}<a href="{{ g.findings }}&amp;tags=hardening">{{ g.hardening }}</a>{% else %}0{% endif %}</td>
+                <td>{{ g.last_scan|date:"DATE_FORMAT" }}</td>
+            </tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% else %}
+    <p class="text-center" id="vulnagent-no-group-findings">No machine has reported yet.</p>
+{% endif %}
+<p class="text-muted">{{ report.about }} The numbers include AI agent and hardening findings; the Hardening column says how many are hardening. Vulnerable Endpoints counts only Critical and High findings, without hardening, so it can show less.</p>
+{% if finding_groups or filtered.form.has_changed %}
+    <p id="vulnagent-own-finding-groups">Below: sets of findings that somebody put together by hand in DefectDojo.</p>
+    {% include "dojo/finding_groups_list_snippet.html" %}
+{% endif %}
+{% else %}{% include "dojo/finding_groups_list_snippet.html" %}{% endif %}{% endwith %}
+"""
+SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
+# page: the page with the same findings, what they have in common there, and what it means
+GROUP_PAGES = {
+    "open_finding_groups": ("open_findings", {"active": True},
+                            "Findings that the last scans still see, the most Critical first."),
+    "all_finding_groups": ("all_findings", {}, "Every finding ever reported, open or not, the most Critical first."),
+    "closed_finding_groups": ("closed_findings", {"is_mitigated": True},
+                              "Findings that are fixed: a new scan no longer sees them, or somebody closed them."),
+}
+
+
+def group_findings(request):
+    """Context processor. The queries run only on the pages that show the report. A user sees only
+    the machines, and so the groups, that they may see elsewhere."""
+    def report():
+        try:
+            from django.db.models import Count, F, Max, Q  # noqa: PLC0415
+            from django.urls import reverse  # noqa: PLC0415
+            from dojo.finding.queries import get_authorized_findings  # noqa: PLC0415
+            from dojo.product.queries import get_authorized_products  # noqa: PLC0415
+            from dojo.utils import get_page_items  # noqa: PLC0415
+            page, state, about = GROUP_PAGES[request.resolver_match.url_name]
+            groups = get_authorized_products("view", user=request.user).order_by().values(
+                group=F("prod_type"), group_name=F("prod_type__name"),
+            ).annotate(
+                machines=Count("id", distinct=True),
+                # each upload moves the end of its test to the date of the scan
+                last_scan=Max("engagement__test__target_end", filter=Q(engagement__engagement_type="CI/CD")),
+            )
+            found = get_authorized_findings("view", user=request.user).filter(**state).order_by().values(
+                group=F("test__engagement__product__prod_type"))
+            counted = {row["group"]: row for row in found.annotate(
+                total=Count("id", distinct=True),
+                exploited=Count("id", filter=Q(known_exploited=True), distinct=True),
+                **{s: Count("id", filter=Q(severity=s), distinct=True) for s in SEVERITIES})}
+            hardening = {row["group"]: row["hardening"] for row in found.filter(
+                tags__name="hardening").annotate(hardening=Count("id", distinct=True))}
+            rows = []
+            for group in groups:
+                n = counted.get(group["group"], {})
+                rows.append({
+                    **group, "counts": [(s, n.get(s, 0)) for s in SEVERITIES], "total": n.get("total", 0),
+                    "exploited": n.get("exploited", 0), "hardening": hardening.get(group["group"], 0),
+                    "findings": f"{reverse(page)}?test__engagement__product__prod_type={group['group']}"})
+            rows.sort(key=lambda g: ([-count for _, count in g["counts"]], g["group_name"].lower()))
+            return {"rows": get_page_items(request, rows, 25, prefix="groups_"), "severities": SEVERITIES, "about": about}
+        except Exception as e:  # noqa: BLE001 - a later version changed this; the page itself must still open
+            print(f"vulnagent_menu: can't report the findings of the groups: {e!r}", file=sys.stderr)
+            return None
+    return {"vulnagent_group_findings": report}
+
+
 AGENT_USER = "vulnagent"  # setup.sh creates it; whoever uploads first is the engagement's lead
 # The engagements that the agents create, each with a test of the same name. The lead alone isn't
 # enough: it stays the administrator when the first upload was made with an administrator's key.
@@ -236,6 +334,22 @@ def _endpoints_page(directory):
     return {name: page, "vulnagent/critical_machines.html": CRITICAL_MACHINES}
 
 
+def _finding_groups_page(directory):
+    """The page of Open, All and Closed Findings Groups, with our report in place of its list. The
+    report includes that list, see GROUP_FINDINGS."""
+    name = "dojo/finding_groups_list.html"
+    try:
+        with open(os.path.join(directory, name), encoding="utf-8") as f:
+            page, found = re.subn(r"""\{% include (["'])dojo/finding_groups_list_snippet\.html\1 %\}""",
+                                  '{% include "vulnagent/group_findings.html" %}', f.read(), count=1)
+    except OSError:
+        found = 0
+    if not found:
+        print(f"vulnagent_menu: no place for the findings of the groups in this DefectDojo's {name}", file=sys.stderr)
+        return {}
+    return {name: page, "vulnagent/group_findings.html": GROUP_FINDINGS}
+
+
 TAB_NAME = "VulnAgent"
 
 
@@ -294,12 +408,14 @@ def _add(templates):
             pages["base.html"] = page
         pages.update(_status_pages(templates[0]["DIRS"][0]))
         pages.update(_endpoints_page(templates[0]["DIRS"][0]))
+        pages.update(_finding_groups_page(templates[0]["DIRS"][0]))
         options = templates[0]["OPTIONS"]
         loaders = options["loaders"]
         if loaders[0][0] == "django.template.loaders.cached.Loader":  # always, except in debug mode
             loaders = loaders[0][1]
         options["context_processors"].append("dojo.settings.vulnagent_menu.machines")
         options["context_processors"].append("dojo.settings.vulnagent_menu.critical_machines")
+        options["context_processors"].append("dojo.settings.vulnagent_menu.group_findings")
         options.setdefault("builtins", []).append("dojo.settings.vulnagent_menu")  # for the filter
         loaders.insert(0, ("django.template.loaders.locmem.Loader", pages))
     except (OSError, LookupError, TypeError, AttributeError) as e:
