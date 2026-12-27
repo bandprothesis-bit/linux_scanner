@@ -90,6 +90,11 @@
     search), without uploading.
 
 .EXAMPLE
+    vulnagent-win.ps1 -CheckKey
+    Only check whose DefectDojo key this machine uses. Exit code 2 and a
+    warning if it is an administrator's. install.ps1 does this too.
+
+.EXAMPLE
     vulnagent-win.ps1 -InstallUpdates security
     Install the missing security updates now, then scan and upload. Never
     restarts the machine: the log says when a restart is needed.
@@ -105,7 +110,8 @@ param(
     [string]$Html,
     [switch]$NoPatch,
     [ValidateSet('none', 'security', 'all')][string]$InstallUpdates,
-    [ValidateSet('scan', 'ai')][string]$Only
+    [ValidateSet('scan', 'ai')][string]$Only,
+    [switch]$CheckKey
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1540,6 +1546,29 @@ public static class VulnagentTrustAll {
 '@
     }
     [VulnagentTrustAll]::Enable()
+}
+
+# Whose key does this machine use? Every machine holds it, so it must not be an administrator's.
+# 0 an ordinary user's, 2 an administrator's, 3 not known.
+function Test-ApiKey($Cfg) {
+    $tok = if ($Cfg.api_token) { $Cfg.api_token } else { $env:DD_API_TOKEN }
+    $req = @{
+        Uri = "$("$($Cfg.url)".TrimEnd('/'))/api/v2/user_profile/"
+        Headers = @{ Authorization = "Token $tok"; Accept = 'application/json' }
+        UseBasicParsing = $true; TimeoutSec = 30; UserAgent = "vulnagent-win/$VERSION"
+    }
+    if (-not $Cfg.verify_tls) {
+        if ($PSVersionTable.PSVersion.Major -ge 6) { $req.SkipCertificateCheck = $true } else { Enable-TrustAllCertificates }
+    }
+    try { $user = (Invoke-RestMethod @req).user } catch {
+        Write-Log "cannot check whose DefectDojo key this is: $($_.Exception.Message)"
+        return 3
+    }
+    if (-not $user) { Write-Log 'cannot check whose DefectDojo key this is: unexpected answer'; return 3 }
+    if (-not ($user.is_superuser -or $user.is_staff)) { return 0 }
+    Write-Log ("The DefectDojo key on this machine belongs to the administrator '$($user.username)'. Whoever gets hold of it can change or delete everything in DefectDojo. " +
+               "Print the agents' key on the DefectDojo server with: sudo ./setup.sh --agent-token   Then run install.ps1 again with that key, and replace the administrator's key.")
+    2
 }
 
 # The DefectDojo test that this machine uploaded into last time, per server, asset, engagement and
@@ -3019,6 +3048,7 @@ function Invoke-Main {
         if ($Url) { $cfg.url = $Url }
         if ($Token) { $cfg.api_token = $Token }
         if ($Insecure) { $cfg.verify_tls = $false }
+        if ($CheckKey) { return Test-ApiKey $cfg }
         $hi = Get-HostInfo
     } catch {
         Write-Log "ERROR $($_.Exception.Message)"

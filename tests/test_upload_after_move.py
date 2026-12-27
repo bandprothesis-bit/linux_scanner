@@ -19,6 +19,10 @@ ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
 class FakeDojo(http.server.BaseHTTPRequestHandler):
     """The checks DefectDojo 3.5 makes on a reimport, for one existing asset."""
     organization, test_id, allowed, requests = "Windows servers", 7, True, []
+    superuser = False
+
+    def do_GET(self):
+        self.reply(200, {"user": {"username": "someone", "is_superuser": self.superuser, "is_staff": False}})
 
     def do_POST(self):
         cls = type(self)
@@ -132,8 +136,25 @@ class WindowsScanTest(Cases, unittest.TestCase):
         return r.returncode == 0, r.stdout.decode("utf-8", "replace")
 
 
+    def test_warns_about_an_administrators_key(self):
+        def check():
+            r = subprocess.run(["pwsh", "-NoProfile", "-File", os.path.join(ROOT, "windows", self.script), "-CheckKey",
+                                "-Url", self.url, "-Token", "x"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               env=dict(os.environ, ProgramData=self.dir))
+            return r.returncode, r.stdout.decode("utf-8", "replace")
+        self.assertEqual(check(), (0, ""))
+        self.dojo.superuser = True
+        code, log = check()
+        self.assertEqual(code, 2, log)
+        self.assertIn("belongs to the administrator 'someone'", log)
+        self.server.shutdown()
+        self.server.server_close()
+        self.assertEqual(check()[0], 3)
+
+
 class WindowsHardeningTest(WindowsScanTest):
     script, args = "vulnagent-harden.ps1", ""
+    test_warns_about_an_administrators_key = None  # only vulnagent-win.ps1 does this
 
 
 if __name__ == "__main__":

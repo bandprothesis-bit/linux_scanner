@@ -1,6 +1,8 @@
-"""Four changes to DefectDojo's pages, for which it has no setting:
+"""Five changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
+- Only "Active Engagements" in the Engagements menu. The pages of the other entries still open by
+  their address.
 - "Machines" on the dashboard: how many assets the signed-in user may see.
 - No text at the bottom of the pages (version, documentation, license and copyright lines), only
   the logo. DefectDojo's license still applies: README.md links to it.
@@ -65,6 +67,19 @@ def machines(request):
 
 
 AGENT_USER = "vulnagent"  # setup.sh creates it; whoever uploads first is the engagement's lead
+# The engagements that the agents create, each with a test of the same name. The lead alone isn't
+# enough: it stays the administrator when the first upload was made with an administrator's key.
+AGENT_ENGAGEMENTS = ("vulnagent", "hardening", "ai-agents", "defender")
+AGENT_SCAN_TYPE = "Generic Findings Import"
+
+
+def _from_agent(engagement, tests):
+    if engagement.engagement_type != "CI/CD":  # what DefectDojo makes for an upload
+        return False
+    if engagement.lead is not None and engagement.lead.username == AGENT_USER:
+        return True
+    return engagement.name in AGENT_ENGAGEMENTS and any(
+        t.title == engagement.name and t.scan_type == AGENT_SCAN_TYPE for t in tests)
 
 
 def engagement_status(engagement):
@@ -73,11 +88,13 @@ def engagement_status(engagement):
     A status that somebody set by hand (On Hold, Completed, ...) stays as it is."""
     status = getattr(engagement, "status", "")
     try:
-        if (status != "In Progress" or engagement.engagement_type != "CI/CD"
-                or engagement.lead is None or engagement.lead.username != AGENT_USER):
+        if status != "In Progress":
+            return status
+        tests = list(engagement.test_set.all())
+        if not _from_agent(engagement, tests):
             return status
         # each upload moves the end of its test to the date of the scan
-        scans = [t.target_end for t in engagement.test_set.all() if t.target_end]
+        scans = [t.target_end for t in tests if t.target_end]
         if not scans:
             return status
         from django.utils import formats, timezone  # noqa: PLC0415
@@ -115,6 +132,10 @@ def _add(templates):
     beside = re.compile(
         r"""^([ \t]*)<a href="\{% url 'accepted_findings' %\}"([^>\n]*)>[^\n]*</a>[ \t]*\n""", re.M)
     link = r"""\g<0>\1<a href="{% url 'open_findings' %}?tags=ai-agent"\2>AI-Agents</a>""" + "\n"
+    # the links right after "Active Engagements", up to the end of that menu
+    others = re.compile(
+        r"""^([ \t]*<a href="\{% url 'active_engagements' %\}"[^\n]*</a>[ \t]*\n)"""
+        r"""(?:[ \t]*<a href="\{% url '\w+' %\}"[^\n]*</a>[ \t]*\n)+""", re.M)
     # every paragraph of the footer, except the one with the logo
     footer = re.compile(r"\{% block footer %\}.*?\{% endblock %\}", re.S)
     text = re.compile(r"[ \t]*<p\b[^>]*>(?:(?!</p>|<img\b).)*</p>[ \t]*\n?", re.S)
@@ -125,6 +146,9 @@ def _add(templates):
         page, found = beside.subn(link, shipped, count=1)
         if not found:
             print("vulnagent_menu: no place for AI-Agents in this DefectDojo's menu", file=sys.stderr)
+        page, found = others.subn(r"\1", page, count=1)
+        if not found:
+            print("vulnagent_menu: no other entries found in this DefectDojo's Engagements menu", file=sys.stderr)
         with_text = page
         page = footer.sub(lambda m: text.sub("", m[0]), page, count=1)
         if page == with_text:

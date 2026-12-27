@@ -19,7 +19,8 @@
         DefectDojo, without changing anything (leave it out with -NoHardening),
       * removes the "vulnagent-ai" task and script of earlier versions: the
         "vulnagent" task does the AI agent scan now,
-      * runs the first scan, so the machine shows up in DefectDojo right away.
+      * runs the first scan, so the machine shows up in DefectDojo right away,
+      * warns when the API key belongs to a DefectDojo administrator.
 
     Running it again updates the agent and keeps the existing config; values
     you pass (-Url, -Token, ...) replace the ones in the config.
@@ -199,6 +200,11 @@ if (-not $NoRun) {
         if ($LASTEXITCODE -eq 3) { Write-Warning "The hardening check failed. Fix the error above, then run: Start-ScheduledTask $HardenTask" }
     }
 }
+
+# 5. every machine holds this key, so it must not be an administrator's
+$keyCheck = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $Agent -CheckKey
+if ($LASTEXITCODE -eq 2) { Write-Host ''; Write-Warning ($keyCheck -join ' ') }
+
 Write-Host ''
 Write-Host "Logs:    $DataDir\vulnagent.log (scan and AI agent scan), $DataDir\hardening.log"
 Write-Host "Run now: Start-ScheduledTask $TaskName"

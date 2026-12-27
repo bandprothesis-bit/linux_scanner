@@ -13,6 +13,8 @@ from unittest import mock
 
 MENU = os.path.join(os.path.dirname(__file__), "..", "defectdojo", "server", "extra_settings", "vulnagent_menu.py")
 ACCEPTED = """    <a href="{% url 'accepted_findings' %}" class="x y">{% trans "Risk Accepted Findings" %}</a>\n"""
+ACTIVE = """    <a href="{% url 'active_engagements' %}" class="x">{% trans "Active Engagements" %}</a>\n"""
+OTHERS = """    <a href="{% url 'all_engagements' %}" class="x">{% trans "All" %}</a>\n    <a href="{% url 'dev_env' %}">Env</a>\n"""
 LOGO = """  <p>\n    <a href="/"><img src="symbol.svg"/></a>\n  </p>\n"""
 FOOTER = "{% block footer %}\n<footer>\n" + LOGO + "%s</footer>\n{% endblock %}\n<p>below</p>\n"
 TEXT = """  <p class="mt-2">{% dojo_version %}</p>\n  <p>\n    Licensed under <a href="x">BSD</a>.\n  </p>\n"""
@@ -48,9 +50,9 @@ def load(page, status=STATUS):
 
 class MenuTest(unittest.TestCase):
     def test_adds_link_after_risk_accepted(self):
-        loaders, processors, log = load("before\n" + ACCEPTED + "after\n" + FOOTER.replace("%s", TEXT))
+        loaders, processors, log = load("before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + "after\n" + FOOTER.replace("%s", TEXT))
         self.assertEqual(loaders[0][0], "django.template.loaders.locmem.Loader")
-        self.assertEqual(loaders[0][1]["base.html"], "before\n" + ACCEPTED +
+        self.assertEqual(loaders[0][1]["base.html"], "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
             """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + FOOTER.replace("%s", ""))
         self.assertIn("vulnagent_machines", loaders[0][1]["dojo/dashboard.html"])
         self.assertEqual(loaders[1:], ["filesystem", "app_directories"])
@@ -61,6 +63,7 @@ class MenuTest(unittest.TestCase):
         loaders, _, log = load("another menu\n")
         self.assertNotIn("base.html", loaders[0][1])
         self.assertIn("no place for AI-Agents", log)
+        self.assertIn("no other entries found", log)
         self.assertIn("no text found", log)
 
     def test_removes_the_footer_text_without_a_known_menu(self):
@@ -103,9 +106,10 @@ class MenuTest(unittest.TestCase):
 
 
 class StatusTest(unittest.TestCase):
-    def status(self, *days, status="In Progress", lead="vulnagent", type_="CI/CD"):
-        tests = [NS(target_end=datetime.datetime(2026, 12, d)) for d in days]
-        engagement = NS(status=status, engagement_type=type_, lead=lead and NS(username=lead),
+    def status(self, *days, status="In Progress", lead="vulnagent", type_="CI/CD", name="scans", title="scans",
+               scan_type="Generic Findings Import"):
+        tests = [NS(target_end=datetime.datetime(2026, 12, d), title=title, scan_type=scan_type) for d in days]
+        engagement = NS(name=name, status=status, engagement_type=type_, lead=lead and NS(username=lead),
                         test_set=NS(all=lambda: tests))
         utils = types.ModuleType("django.utils")  # the two parts of Django that the filter uses
         utils.formats = NS(date_format=lambda d, _: d.strftime("%b. %d, %Y"))
@@ -115,6 +119,16 @@ class StatusTest(unittest.TestCase):
 
     def test_agent_engagement_shows_its_last_scan(self):
         self.assertEqual(self.status(26, 27, 25), "Scanned Dec. 27, 2026")
+
+    def test_agent_engagement_made_with_another_users_key(self):
+        for name in ("vulnagent", "hardening", "ai-agents", "defender"):
+            self.assertEqual(self.status(27, lead="admin", name=name, title=name), "Scanned Dec. 27, 2026")
+        self.assertEqual(self.status(27, lead=None, name="hardening", title="hardening"), "Scanned Dec. 27, 2026")
+        # made by a person: another kind, another test or another scanner
+        self.assertEqual(self.status(lead="admin", name="hardening"), "In Progress")
+        self.assertEqual(self.status(27, lead="admin", name="hardening", title="hardening", type_="Interactive"), "In Progress")
+        self.assertEqual(self.status(27, lead="admin", name="hardening", title="review"), "In Progress")
+        self.assertEqual(self.status(27, lead="admin", name="hardening", title="hardening", scan_type="Nmap Scan"), "In Progress")
 
     def test_everything_else_keeps_its_status(self):
         self.assertEqual(self.status(), "In Progress")  # nothing uploaded yet

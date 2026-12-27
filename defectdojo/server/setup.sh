@@ -236,8 +236,8 @@ apply_branding() {
 }
 
 # ---------------------------------------------------------------- menu
-# "AI-Agents" in the Findings menu, "Machines" on the dashboard, no text in the footer, and the date
-# of the last scan as the status of the agents' engagements:
+# "AI-Agents" in the Findings menu, only "Active Engagements" in the Engagements menu, "Machines" on
+# the dashboard, no text in the footer, and the date of the last scan as the status of the agents' engagements:
 # extra_settings/vulnagent_menu.py, loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
@@ -252,7 +252,7 @@ PY
         chmod 644 "$f"
     fi
     chmod 644 extra_settings/vulnagent_menu.py
-    echo "   Findings menu: AI-Agents; dashboard: Machines; footer: only the logo; engagements: date of the last scan"
+    echo "   Findings menu: AI-Agents; Engagements menu: Active Engagements only; dashboard: Machines; footer: only the logo; engagements: date of the last scan"
 }
 
 # DefectDojo reads extra_settings/ only when it starts. Is the running one older than the files?
