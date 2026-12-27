@@ -30,6 +30,18 @@ MENU_ENDPOINTS = """  <div x-data="{ open: false }">
     </div>
   </div>
 """
+TEMPLATES = """    <a href="{% url 'templates' %}" class="x">{% trans "Finding Templates" %}</a>\n"""
+MENU_METRICS = """  <div x-data="{ open: false }">
+    <a href="{% url 'metrics' %}?date=5&view=dashboard" @click.prevent="open = !open"
+       class="x">
+      <span>{% trans "Metrics" %}</span>
+    </a>
+    <div x-show="open">
+      <a href="{% url 'metrics' %}?date=5&view=dashboard">Dashboard</a>
+      <a href="{% url 'simple_metrics' %}">Simple</a>
+    </div>
+  </div>
+"""
 ENDPOINTS_LINK = """  <a href="{% url 'vulnerable_endpoints' %}" class="flex items-center gap-3 px-4 py-2 transition-colors" style="padding-inline-end: 0">
       <i class="fa-solid fa-sitemap w-5 text-center flex-shrink-0"></i>
       <span class="truncate">{% trans "Vulnerable Endpoints" %}</span>
@@ -84,7 +96,7 @@ def load(page, status=STATUS, endpoints=ENDPOINTS, finding_groups=FINDING_GROUPS
 
 class MenuTest(unittest.TestCase):
     def test_adds_link_after_risk_accepted(self):
-        loaders, processors, log = load(TITLE + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + "after\n" + MENU_ENDPOINTS + FOOTER.replace("%s", TEXT))
+        loaders, processors, log = load(TITLE + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + TEMPLATES + "after\n" + MENU_ENDPOINTS + MENU_METRICS + FOOTER.replace("%s", TEXT))
         self.assertEqual(loaders[0][0], "django.template.loaders.locmem.Loader")
         self.assertEqual(loaders[0][1]["base.html"], TITLE_AFTER + "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
             """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + ENDPOINTS_LINK + FOOTER.replace("%s", ""))
@@ -103,6 +115,14 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(re.findall(r"url '(\w+)'", link), ["vulnerable_endpoints"])
         self.assertIn("Vulnerable Endpoints", link)
         self.assertNotIn("<div", link)
+
+    def test_hides_finding_templates_and_the_metrics_menu(self):
+        other = MENU_METRICS.replace("metrics", "users")  # the menus next to it stay
+        tab = """<a href="{% url 'view_product_metrics' 1 %}">Metrics</a>\n"""  # and so does the asset's tab
+        condition = "{% if x %}\n" + TEMPLATES + "{% endif %}\n"
+        page = load(ACCEPTED + condition + other + MENU_METRICS + other + tab)[0][0][1]["base.html"]
+        self.assertNotIn("Finding Templates", page)
+        self.assertTrue(page.endswith("{% if x %}\n{% endif %}\n" + other + other + tab))
 
     def test_changes_the_name_and_icon_in_the_browser_tab(self):
         loaders, _, log = load(TITLE)
@@ -128,6 +148,8 @@ class MenuTest(unittest.TestCase):
         self.assertIn("no place for AI-Agents", log)
         self.assertIn("no other entries found", log)
         self.assertIn("no Endpoints menu found", log)
+        self.assertIn("no Finding Templates found", log)
+        self.assertIn("no Metrics menu found", log)
         self.assertIn("no text found", log)
 
     def test_removes_the_footer_text_without_a_known_menu(self):
