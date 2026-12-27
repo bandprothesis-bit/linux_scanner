@@ -1,15 +1,18 @@
-"""Six changes to DefectDojo's pages, for which it has no setting:
+"""Eight changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - Only "Active Engagements" in the Engagements menu. The pages of the other entries still open by
   their address.
+- "Vulnerable Endpoints" as a plain link in place of the Endpoints menu. The pages of its other
+  entries still open by their address too.
+- "Groups" instead of "Organizations" in the menu and on the pages. The API keeps its names.
 - "Machines" on the dashboard: how many assets the signed-in user may see.
 - No text at the bottom of the pages (version, documentation, license and copyright lines), only
   the logo. DefectDojo's license still applies: README.md links to it.
 - The date of the last scan as the status of the agents' engagements. DefectDojo never ends an
   engagement that keeps receiving scans, so it would say "In Progress" for ever. Only the text on
   the pages changes: the engagement stays active, and the API still says "In Progress".
-- The machines with open Critical or High vulnerabilities on Endpoints > Vulnerable Endpoints. The
+- The machines with open Critical or High vulnerabilities on Vulnerable Endpoints. The
   agents report assets and findings, not endpoints, so that page would stay empty.
 
 They are made in memory each time DefectDojo starts, to the page templates of the version that
@@ -17,8 +20,9 @@ is running, and Django finds them before DefectDojo's own. If a later version ch
 that there is no place for a change, that part stays as DefectDojo ships it.
 
 setup.sh loads this file from local_settings.py. DefectDojo's settings run it in their own
-scope, which is where TEMPLATES comes from. Django also imports it as a module, for machines(),
-critical_machines() and engagement_status().
+scope, which is where TEMPLATES and INSTALLED_APPS come from. Django also imports it as a module:
+as an app, for rename_organizations(), and for machines(), critical_machines() and
+engagement_status().
 """
 import os
 import re
@@ -77,7 +81,7 @@ CRITICAL_MACHINES = """{% load i18n %}{% with machines=vulnagent_critical_machin
         <table id="vulnagent-critical-machines" class="table table-condensed table-striped table-hover">
             <thead><tr>
                 <th scope="col">Machine</th>
-                <th scope="col">Organization</th>
+                <th scope="col">{{ labels.ORG_LABEL }}</th>
                 <th scope="col" class="text-center">Critical</th>
                 <th scope="col" class="text-center">High</th>
                 <th scope="col" class="text-center">Known exploited</th>
@@ -169,6 +173,22 @@ def engagement_status(engagement):
         return status
 
 
+def _group(text):
+    return str(text).replace("Organization", "Group")
+
+
+def rename_organizations():
+    """DefectDojo keeps these texts in one place. Its forms copy them when they are loaded, so this
+    has to come first: that is why this file is also the first of the INSTALLED_APPS."""
+    try:
+        from django.utils.functional import lazy  # noqa: PLC0415
+        from dojo.organization.labels import labels  # noqa: PLC0415
+        group = lazy(_group, str)  # translated only when shown, like the originals
+        labels.update({key: group(text) for key, text in labels.items()})
+    except Exception as e:  # noqa: BLE001 - a later version changed this; DefectDojo must still start
+        print(f"vulnagent_menu: can't rename the organizations: {e!r}", file=sys.stderr)
+
+
 # the pages that show an engagement's status
 STATUS_PAGES = ("dojo/engagement.html", "dojo/engagements_all.html", "dojo/view_eng.html",
                 "dojo/simple_search.html", "dojo/engagement_pdf_report.html")
@@ -218,6 +238,15 @@ def _add(templates):
     others = re.compile(
         r"""^([ \t]*<a href="\{% url 'active_engagements' %\}"[^\n]*</a>[ \t]*\n)"""
         r"""(?:[ \t]*<a href="\{% url '\w+' %\}"[^\n]*</a>[ \t]*\n)+""", re.M)
+    # the whole Endpoints menu: from its <div> to the </div> with the same indent
+    endpoints = re.compile(
+        r"""^([ \t]*)<div x-data="[^"\n]*">[ \t]*\n[ \t]*<a href="\{% url 'endpoint' %\}" @click"""
+        r"""(?:(?!^\1</div>).*\n)*?.*\{% url 'vulnerable_endpoints' %\}(?:(?!^\1</div>).*\n)*^\1</div>[ \t]*\n""", re.M)
+    endpoints_link = (  # like DefectDojo's own link to Components, with room for the longer text
+        r"""\1<a href="{% url 'vulnerable_endpoints' %}" class="flex items-center gap-3 px-4 py-2 transition-colors" style="padding-inline-end: 0">""" "\n"
+        r"""\1    <i class="fa-solid fa-sitemap w-5 text-center flex-shrink-0"></i>""" "\n"
+        r"""\1    <span class="truncate">{% trans "Vulnerable Endpoints" %}</span>""" "\n"
+        r"\1</a>" "\n")
     # every paragraph of the footer, except the one with the logo
     footer = re.compile(r"\{% block footer %\}.*?\{% endblock %\}", re.S)
     text = re.compile(r"[ \t]*<p\b[^>]*>(?:(?!</p>|<img\b).)*</p>[ \t]*\n?", re.S)
@@ -231,6 +260,9 @@ def _add(templates):
         page, found = others.subn(r"\1", page, count=1)
         if not found:
             print("vulnagent_menu: no other entries found in this DefectDojo's Engagements menu", file=sys.stderr)
+        page, found = endpoints.subn(endpoints_link, page, count=1)
+        if not found:
+            print("vulnagent_menu: no Endpoints menu found in this DefectDojo", file=sys.stderr)
         with_text = page
         page = footer.sub(lambda m: text.sub("", m[0]), page, count=1)
         if page == with_text:
@@ -253,10 +285,13 @@ def _add(templates):
 
 if "TEMPLATES" in globals():
     _add(TEMPLATES)  # noqa: F821
+    if "INSTALLED_APPS" in globals():
+        INSTALLED_APPS = ("dojo.settings.vulnagent_menu", *INSTALLED_APPS)  # noqa: F821
 else:
     try:
         from django.template import Library
         register = Library()
         register.filter("vulnagent_status", engagement_status)
+        rename_organizations()
     except ImportError:  # the tests run without Django
         pass
