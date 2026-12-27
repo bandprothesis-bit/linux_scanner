@@ -238,7 +238,7 @@ apply_branding() {
 # ---------------------------------------------------------------- menu
 # "AI-Agents" in the Findings menu, only "Active Engagements" in the Engagements menu, "Machines" on
 # the dashboard and no weekly activity there, "VulnAgent" in the browser tab, no text in the footer, and the date of the last scan as the status of the agents' engagements:
-# extra_settings/vulnagent_menu.py, loaded by one line in local_settings.py. Your own settings in that file stay.
+# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
     [ -f extra_settings/vulnagent_menu.py ] || { echo "   AI-Agents and Machines not added: extra_settings/vulnagent_menu.py is missing here"; return 0; }
@@ -252,6 +252,12 @@ PY
         chmod 644 "$f"
     fi
     chmod 644 extra_settings/vulnagent_menu.py
+    if [ -f extra_settings/vulnagent_reports.py ]; then
+        chmod 644 extra_settings/vulnagent_reports.py
+        echo "   Reports menu: Executive Report, Group Report, High-Risk Machines"
+    else
+        echo "   reports not added: extra_settings/vulnagent_reports.py is missing here"
+    fi
     echo "   Findings menu: AI-Agents; Engagements menu: Active Engagements only; dashboard: Machines, no weekly activity; browser tab: VulnAgent; footer: only the logo; engagements: date of the last scan; Findings Groups: report for each group"
 }
 
