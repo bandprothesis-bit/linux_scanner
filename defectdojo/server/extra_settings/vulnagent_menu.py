@@ -1,6 +1,8 @@
-"""Eleven changes to DefectDojo's pages, for which it has no setting:
+"""Thirteen changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
+- No "Finding Templates" in the Findings menu, and no Metrics menu. Their pages still open by their
+  address, and each asset keeps its own Metrics tab.
 - Only "Active Engagements" in the Engagements menu. The pages of the other entries still open by
   their address.
 - "Vulnerable Endpoints" as a plain link in place of the Endpoints menu. The pages of its other
@@ -370,6 +372,7 @@ def _add(templates):
     beside = re.compile(
         r"""^([ \t]*)<a href="\{% url 'accepted_findings' %\}"([^>\n]*)>[^\n]*</a>[ \t]*\n""", re.M)
     link = r"""\g<0>\1<a href="{% url 'open_findings' %}?tags=ai-agent"\2>AI-Agents</a>""" + "\n"
+    templates_link = re.compile(r"""^[ \t]*<a href="\{% url 'templates' %\}"[^\n]*</a>[ \t]*\n""", re.M)
     # the links right after "Active Engagements", up to the end of that menu
     others = re.compile(
         r"""^([ \t]*<a href="\{% url 'active_engagements' %\}"[^\n]*</a>[ \t]*\n)"""
@@ -378,6 +381,10 @@ def _add(templates):
     endpoints = re.compile(
         r"""^([ \t]*)<div x-data="[^"\n]*">[ \t]*\n[ \t]*<a href="\{% url 'endpoint' %\}" @click"""
         r"""(?:(?!^\1</div>).*\n)*?.*\{% url 'vulnerable_endpoints' %\}(?:(?!^\1</div>).*\n)*^\1</div>[ \t]*\n""", re.M)
+    # the whole Metrics menu, in the same way
+    metrics = re.compile(
+        r"""^([ \t]*)<div x-data="[^"\n]*">[ \t]*\n[ \t]*<a href="\{% url 'metrics' %\}[^"\n]*" @click"""
+        r"""(?:(?!^\1</div>).*\n)*^\1</div>[ \t]*\n""", re.M)
     endpoints_link = (  # like DefectDojo's own link to Components, with room for the longer text
         r"""\1<a href="{% url 'vulnerable_endpoints' %}" class="flex items-center gap-3 px-4 py-2 transition-colors" style="padding-inline-end: 0">""" "\n"
         r"""\1    <i class="fa-solid fa-sitemap w-5 text-center flex-shrink-0"></i>""" "\n"
@@ -393,12 +400,18 @@ def _add(templates):
         page, found = beside.subn(link, shipped, count=1)
         if not found:
             print("vulnagent_menu: no place for AI-Agents in this DefectDojo's menu", file=sys.stderr)
+        page, found = templates_link.subn("", page, count=1)
+        if not found:
+            print("vulnagent_menu: no Finding Templates found in this DefectDojo's menu", file=sys.stderr)
         page, found = others.subn(r"\1", page, count=1)
         if not found:
             print("vulnagent_menu: no other entries found in this DefectDojo's Engagements menu", file=sys.stderr)
         page, found = endpoints.subn(endpoints_link, page, count=1)
         if not found:
             print("vulnagent_menu: no Endpoints menu found in this DefectDojo", file=sys.stderr)
+        page, found = metrics.subn("", page, count=1)
+        if not found:
+            print("vulnagent_menu: no Metrics menu found in this DefectDojo", file=sys.stderr)
         with_text = page
         page = footer.sub(lambda m: text.sub("", m[0]), page, count=1)
         if page == with_text:

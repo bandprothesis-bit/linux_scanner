@@ -5,6 +5,6 @@ DefectDojo's documentation on `local_settings.py`. This README itself is ignored
 `email.sh` adds one line to `local_settings.py`: the time limit for the mail server (`EMAIL_TIMEOUT`).
 
 `setup.sh` creates `local_settings.py` if it is missing and adds a line that loads
-`vulnagent_menu.py`, which puts *AI-Agents* in the Findings menu, leaves only *Active Engagements* in the Engagements menu, puts *Machines* on the dashboard and takes the weekly activity off it, shows *VulnAgent* in the browser tab, removes the text
+`vulnagent_menu.py`, which puts *AI-Agents* in the Findings menu and takes *Finding Templates* off it, hides the Metrics menu, leaves only *Active Engagements* in the Engagements menu, puts *Machines* on the dashboard and takes the weekly activity off it, shows *VulnAgent* in the browser tab, removes the text
 at the bottom of the pages, shows the date of the last scan as the status of the agents' engagements, and lists the machines with open Critical or High vulnerabilities on *Vulnerable Endpoints*, which replaces the Endpoints menu, and counts the findings of each group of machines on *Open*, *All* and *Closed Findings Groups*. It also makes the pages say *Groups* instead of *Organizations*. Your own settings in that file stay. After a change here, run `sudo ./setup.sh`: it restarts DefectDojo when these files
 are newer than what it runs with.
