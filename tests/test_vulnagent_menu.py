@@ -1,10 +1,15 @@
 """Tests for the changes to DefectDojo's pages. Run: python3 -m unittest discover tests"""
 import contextlib
+import datetime
 import io
 import os
 import runpy
+import sys
 import tempfile
+import types
 import unittest
+from types import SimpleNamespace as NS
+from unittest import mock
 
 MENU = os.path.join(os.path.dirname(__file__), "..", "defectdojo", "server", "extra_settings", "vulnagent_menu.py")
 ACCEPTED = """    <a href="{% url 'accepted_findings' %}" class="x y">{% trans "Risk Accepted Findings" %}</a>\n"""
@@ -13,12 +18,25 @@ FOOTER = "{% block footer %}\n<footer>\n" + LOGO + "%s</footer>\n{% endblock %}\
 TEXT = """  <p class="mt-2">{% dojo_version %}</p>\n  <p>\n    Licensed under <a href="x">BSD</a>.\n  </p>\n"""
 
 
-def load(page):
+STATUS = {  # how each page of DefectDojo 3.5.200 shows it
+    "engagement.html": "<td>{{ e.status }}</td>{% if e.status != 'Completed' %}",
+    "engagements_all.html": "<td> {{ e.status }} </td>",
+    "view_eng.html": "{% if eng.status == \"Blocked\" %}{{ eng.status }}",
+    "simple_search.html": "{{ engagement.status }}{{ test.engagement.status }}{{ finding.status }}",
+    "engagement_pdf_report.html": "{{ engagement.status }}",
+}
+
+
+def load(page, status=STATUS):
     """Run the file as DefectDojo's settings do; return the loaders and what it logged."""
     with tempfile.TemporaryDirectory() as d:
         if page is not None:
             with open(os.path.join(d, "base.html"), "w", encoding="utf-8") as f:
                 f.write(page)
+        os.mkdir(os.path.join(d, "dojo"))
+        for name, text in status.items():
+            with open(os.path.join(d, "dojo", name), "w", encoding="utf-8") as f:
+                f.write(text)
         inner = ["filesystem", "app_directories"]
         templates = [{"DIRS": [d], "OPTIONS": {
             "loaders": [("django.template.loaders.cached.Loader", inner)], "context_processors": ["other"]}}]
@@ -41,7 +59,7 @@ class MenuTest(unittest.TestCase):
 
     def test_leaves_an_unknown_menu_alone(self):
         loaders, _, log = load("another menu\n")
-        self.assertEqual(list(loaders[0][1]), ["dojo/dashboard.html"])
+        self.assertNotIn("base.html", loaders[0][1])
         self.assertIn("no place for AI-Agents", log)
         self.assertIn("no text found", log)
 
@@ -67,6 +85,44 @@ class MenuTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as log:
             self.assertIsNone(module["machines"](None)["vulnagent_machines"]())
         self.assertIn("can't count", log.getvalue())
+
+    def test_replaces_the_status_on_the_pages(self):
+        pages = load("")[0][0][1]
+        self.assertEqual({n: pages["dojo/" + n] for n in STATUS}, {
+            "engagement.html": "<td>{{ e|vulnagent_status }}</td>{% if e.status != 'Completed' %}",
+            "engagements_all.html": "<td> {{ e|vulnagent_status }} </td>",
+            "view_eng.html": "{% if eng.status == \"Blocked\" %}{{ eng|vulnagent_status }}",
+            "simple_search.html": "{{ engagement|vulnagent_status }}{{ test.engagement|vulnagent_status }}{{ finding.status }}",
+            "engagement_pdf_report.html": "{{ engagement|vulnagent_status }}"})
+
+    def test_leaves_a_page_without_status_alone(self):
+        loaders, _, log = load("", {**STATUS, "view_eng.html": "other"})
+        self.assertNotIn("dojo/view_eng.html", loaders[0][1])
+        self.assertIn("dojo/engagement.html", loaders[0][1])
+        self.assertIn("no engagement status found in this DefectDojo's dojo/view_eng.html", log)
+
+
+class StatusTest(unittest.TestCase):
+    def status(self, *days, status="In Progress", lead="vulnagent", type_="CI/CD"):
+        tests = [NS(target_end=datetime.datetime(2026, 12, d)) for d in days]
+        engagement = NS(status=status, engagement_type=type_, lead=lead and NS(username=lead),
+                        test_set=NS(all=lambda: tests))
+        utils = types.ModuleType("django.utils")  # the two parts of Django that the filter uses
+        utils.formats = NS(date_format=lambda d, _: d.strftime("%b. %d, %Y"))
+        utils.timezone = NS(is_aware=lambda d: False)
+        with mock.patch.dict(sys.modules, {"django": types.ModuleType("django"), "django.utils": utils}):
+            return runpy.run_path(MENU)["engagement_status"](engagement)
+
+    def test_agent_engagement_shows_its_last_scan(self):
+        self.assertEqual(self.status(26, 27, 25), "Scanned Dec. 27, 2026")
+
+    def test_everything_else_keeps_its_status(self):
+        self.assertEqual(self.status(), "In Progress")  # nothing uploaded yet
+        self.assertEqual(self.status(27, lead="panos"), "In Progress")
+        self.assertEqual(self.status(27, lead=None), "In Progress")
+        self.assertEqual(self.status(27, type_="Interactive"), "In Progress")
+        self.assertEqual(self.status(27, status="On Hold"), "On Hold")
+        self.assertEqual(self.status(27, status="Completed"), "Completed")
 
 
 if __name__ == "__main__":

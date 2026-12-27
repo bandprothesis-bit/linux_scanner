@@ -236,7 +236,8 @@ apply_branding() {
 }
 
 # ---------------------------------------------------------------- menu
-# "AI-Agents" in the Findings menu, "Machines" on the dashboard, and no text in the footer:
+# "AI-Agents" in the Findings menu, "Machines" on the dashboard, no text in the footer, and the date
+# of the last scan as the status of the agents' engagements:
 # extra_settings/vulnagent_menu.py, loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
@@ -244,14 +245,14 @@ apply_menu() {
     if ! grep -qs 'vulnagent_menu\.py' "$f"; then
         [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
         cat >> "$f" <<'PY'
-# added by setup.sh: "AI-Agents" in the menu, "Machines" on the dashboard, no footer text. To undo them, put a # before the include line.
+# added by setup.sh: "AI-Agents" in the menu, "Machines" on the dashboard, no footer text, last scan as engagement status. To undo them, put a # before the include line.
 from split_settings.tools import include as _include, optional as _optional
 _include(_optional("vulnagent_menu.py"))
 PY
         chmod 644 "$f"
     fi
     chmod 644 extra_settings/vulnagent_menu.py
-    echo "   Findings menu: AI-Agents; dashboard: Machines; footer: only the logo"
+    echo "   Findings menu: AI-Agents; dashboard: Machines; footer: only the logo; engagements: date of the last scan"
 }
 
 # DefectDojo reads extra_settings/ only when it starts. Is the running one older than the files?
