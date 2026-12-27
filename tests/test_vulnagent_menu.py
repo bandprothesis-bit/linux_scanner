@@ -1,6 +1,7 @@
 """Tests for the changes to DefectDojo's pages. Run: python3 -m unittest discover tests"""
 import contextlib
 import datetime
+import importlib.util
 import io
 import os
 import re
@@ -13,6 +14,7 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 MENU = os.path.join(os.path.dirname(__file__), "..", "defectdojo", "server", "extra_settings", "vulnagent_menu.py")
+REPORTS_FILE = os.path.join(os.path.dirname(MENU), "vulnagent_reports.py")
 ACCEPTED = """    <a href="{% url 'accepted_findings' %}" class="x y">{% trans "Risk Accepted Findings" %}</a>\n"""
 ACTIVE = """    <a href="{% url 'active_engagements' %}" class="x">{% trans "Active Engagements" %}</a>\n"""
 OTHERS = """    <a href="{% url 'all_engagements' %}" class="x">{% trans "All" %}</a>\n    <a href="{% url 'dev_env' %}">Env</a>\n"""
@@ -31,6 +33,10 @@ MENU_ENDPOINTS = """  <div x-data="{ open: false }">
   </div>
 """
 TEMPLATES = """    <a href="{% url 'templates' %}" class="x">{% trans "Finding Templates" %}</a>\n"""
+MENU_REPORTS = """    <a href="{% url 'report_builder' %}" @click.prevent="open = !open"
+       class="x"><span>{% trans "Reports" %}</span></a>
+      <a href="{% url 'report_builder' %}" class="block z">{% trans "Report Builder" %}</a>
+"""
 MENU_METRICS = """  <div x-data="{ open: false }">
     <a href="{% url 'metrics' %}?date=5&view=dashboard" @click.prevent="open = !open"
        class="x">
@@ -94,11 +100,51 @@ def load(page, status=STATUS, endpoints=ENDPOINTS, finding_groups=FINDING_GROUPS
         return inner, templates[0]["OPTIONS"]["context_processors"], log.getvalue()
 
 
+def with_reports():
+    """The place where DefectDojo has a copy of vulnagent_reports.py, and a stand-in for Django's urls."""
+    spec = importlib.util.spec_from_file_location("vulnagent_reports", REPORTS_FILE)
+    reports = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reports)
+    settings = types.ModuleType("dojo.settings")
+    settings.vulnagent_reports = reports
+    urls = types.ModuleType("django.urls")
+    urls.re_path = lambda pattern, view, name: (pattern, name)
+    return mock.patch.dict(sys.modules, {"dojo": types.ModuleType("dojo"), "dojo.settings": settings,
+                                         "django": types.ModuleType("django"), "django.urls": urls})
+
+
 class MenuTest(unittest.TestCase):
+    def test_adds_the_reports_above_report_builder(self):
+        with with_reports():
+            loaders, _, log = load(MENU_REPORTS)
+        page = loaders[0][1]["base.html"]
+        self.assertNotIn("Reports menu", log)
+        self.assertEqual(re.findall(r'class="([^"]*)">([^<]*)</a>', page), [
+            ("block z", "Executive Report"), ("block z", "Group Report"), ("block z", "High-Risk Machines"),
+            ("block z", '{% trans "Report Builder" %}')])
+        # without the pages no entry, and no error on every page of DefectDojo
+        self.assertEqual(page.count("as vulnagent_report %}{% if vulnagent_report %}<a "), 3)
+        self.assertIn("vulnagent/report.html", loaders[0][1])
+
+    def test_registers_the_reports_next_to_other_pages(self):
+        scope = {"TEMPLATES": [], "EXTRA_URL_PATTERNS": ["mine"], "URL_PREFIX": "dojo/"}
+        with with_reports(), contextlib.redirect_stderr(io.StringIO()):
+            scope = runpy.run_path(MENU, init_globals=scope)
+        self.assertEqual(scope["EXTRA_URL_PATTERNS"], [
+            "mine", ("^dojo/reports/vulnagent/executive$", "vulnagent_executive_report"),
+            ("^dojo/reports/vulnagent/group$", "vulnagent_group_report"),
+            ("^dojo/reports/vulnagent/high-risk$", "vulnagent_high_risk_report")])
+
+    def test_leaves_the_reports_menu_alone_without_the_file(self):
+        loaders, _, log = load(MENU_REPORTS)
+        self.assertNotIn("base.html", loaders[0][1])
+        self.assertIn("no reports added", log)
+
     def test_adds_link_after_risk_accepted(self):
-        loaders, processors, log = load(TITLE + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + TEMPLATES + "after\n" + MENU_ENDPOINTS + MENU_METRICS + FOOTER.replace("%s", TEXT))
+        with with_reports():
+            loaders, processors, log = load(TITLE + MENU_REPORTS + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + TEMPLATES + "after\n" + MENU_ENDPOINTS + MENU_METRICS + FOOTER.replace("%s", TEXT))
         self.assertEqual(loaders[0][0], "django.template.loaders.locmem.Loader")
-        self.assertEqual(loaders[0][1]["base.html"], TITLE_AFTER + "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
+        self.assertEqual(re.sub(r".* as vulnagent_report .*\n", "", loaders[0][1]["base.html"]), TITLE_AFTER + MENU_REPORTS + "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
             """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + ENDPOINTS_LINK + FOOTER.replace("%s", ""))
         self.assertIn("vulnagent_machines", loaders[0][1]["dojo/dashboard.html"])
         self.assertEqual(loaders[1:], ["filesystem", "app_directories"])
