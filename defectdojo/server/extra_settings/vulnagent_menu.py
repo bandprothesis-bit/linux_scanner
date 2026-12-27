@@ -1,4 +1,4 @@
-"""Eight changes to DefectDojo's pages, for which it has no setting:
+"""Ten changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - Only "Active Engagements" in the Engagements menu. The pages of the other entries still open by
@@ -7,6 +7,10 @@
   entries still open by their address too.
 - "Groups" instead of "Organizations" in the menu and on the pages. The API keeps its names.
 - "Machines" on the dashboard: how many assets the signed-in user may see.
+- No "Weekly activity, displayed by day, of findings you reported" on the dashboard.
+- "VulnAgent" instead of "DefectDojo" as the name in the browser tab, on every page including the
+  login page, and a new address for the tab's icon, so that browsers load the icon that setup.sh
+  put there instead of the one they remember.
 - No text at the bottom of the pages (version, documentation, license and copyright lines), only
   the logo. DefectDojo's license still applies: README.md links to it.
 - The date of the last scan as the status of the agents' engagements. DefectDojo never ends an
@@ -28,7 +32,8 @@ import os
 import re
 import sys
 
-# The dashboard extends DefectDojo's own dashboard and puts one tile before the first.
+# The dashboard extends DefectDojo's own dashboard, puts one tile before the first and leaves out the
+# weekly activity. Its script draws that chart only if there is a "punchcard", so there it is none.
 DASHBOARD = """{% extends "dojo/dashboard.html" %}
 {% block add_styles %}
     {{ block.super }}
@@ -57,6 +62,8 @@ DASHBOARD = """{% extends "dojo/dashboard.html" %}
     {% endif %}{% endwith %}
     {{ block.super }}
 {% endblock %}
+{% block punchcard %}{% endblock %}
+{% block postscript %}{% with punchcard=None %}{{ block.super }}{% endwith %}{% endblock %}
 """
 
 
@@ -229,6 +236,21 @@ def _endpoints_page(directory):
     return {name: page, "vulnagent/critical_machines.html": CRITICAL_MACHINES}
 
 
+TAB_NAME = "VulnAgent"
+
+
+def _browser_tab(page):
+    """base.html with our name in the title and a new address for the icon. Browsers remember a tab
+    icon by its address: Chromium went on showing DefectDojo's after the file had changed."""
+    page, found = re.subn(r"(<title>(?:(?!</title>).)*?)\bDefectDojo\b", r"\g<1>" + TAB_NAME, page, count=1, flags=re.S)
+    if not found:
+        print("vulnagent_menu: no name found in the title of this DefectDojo's pages", file=sys.stderr)
+    page, found = re.subn(r"""(\{% static (["'])dojo/img/favicon\.(?:svg|png)\2 %\})(?=["'])""", r"\1?v=vulnagent", page)
+    if not found:
+        print("vulnagent_menu: no tab icon found in this DefectDojo's pages", file=sys.stderr)
+    return page
+
+
 def _add(templates):
     # the link is a copy of the one to "Risk Accepted Findings", so it looks the same
     beside = re.compile(
@@ -267,6 +289,7 @@ def _add(templates):
         page = footer.sub(lambda m: text.sub("", m[0]), page, count=1)
         if page == with_text:
             print("vulnagent_menu: no text found in this DefectDojo's footer", file=sys.stderr)
+        page = _browser_tab(page)
         if page != shipped:
             pages["base.html"] = page
         pages.update(_status_pages(templates[0]["DIRS"][0]))

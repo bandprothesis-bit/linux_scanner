@@ -2,7 +2,8 @@
 
 DefectDojo shows the VulnAgent logo from [default/](default/). To show your own instead, put
 your files here (next to this README, not in `default/`), then run `sudo ./setup.sh --branding` (or a full `sudo ./setup.sh`).
-Reload DefectDojo with Ctrl+F5 afterwards, because browsers keep logos in their cache.
+Reload DefectDojo with Ctrl+F5 afterwards, because browsers keep logos in their cache. They keep the
+tab icon longest: if yours doesn't show, open DefectDojo in a private window to check it.
 
 | File | Where it shows | Shown at |
 |---|---|---|

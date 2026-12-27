@@ -36,6 +36,15 @@ ENDPOINTS_LINK = """  <a href="{% url 'vulnerable_endpoints' %}" class="flex ite
   </a>
 """
 LOGO = """  <p>\n    <a href="/"><img src="symbol.svg"/></a>\n  </p>\n"""
+TITLE = """<title>
+    {% if x %}{{ last.title }} |{% endif %}
+    DefectDojo
+</title>
+<link rel="icon" type="image/svg+xml" href="{% static "dojo/img/favicon.svg" %}"/>
+<link rel="alternate icon" type="image/png" href="{% static "dojo/img/favicon.png" %}"/>
+<img src="{% static "dojo/img/logo.svg" %}" alt="DefectDojo">
+"""
+TITLE_AFTER = TITLE.replace("    DefectDojo\n", "    VulnAgent\n").replace('.svg" %}"/', '.svg" %}?v=vulnagent"/').replace('.png" %}"/', '.png" %}?v=vulnagent"/')
 FOOTER = "{% block footer %}\n<footer>\n" + LOGO + "%s</footer>\n{% endblock %}\n<p>below</p>\n"
 TEXT = """  <p class="mt-2">{% dojo_version %}</p>\n  <p>\n    Licensed under <a href="x">BSD</a>.\n  </p>\n"""
 
@@ -74,9 +83,9 @@ def load(page, status=STATUS, endpoints=ENDPOINTS):
 
 class MenuTest(unittest.TestCase):
     def test_adds_link_after_risk_accepted(self):
-        loaders, processors, log = load("before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + "after\n" + MENU_ENDPOINTS + FOOTER.replace("%s", TEXT))
+        loaders, processors, log = load(TITLE + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + "after\n" + MENU_ENDPOINTS + FOOTER.replace("%s", TEXT))
         self.assertEqual(loaders[0][0], "django.template.loaders.locmem.Loader")
-        self.assertEqual(loaders[0][1]["base.html"], "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
+        self.assertEqual(loaders[0][1]["base.html"], TITLE_AFTER + "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
             """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + ENDPOINTS_LINK + FOOTER.replace("%s", ""))
         self.assertIn("vulnagent_machines", loaders[0][1]["dojo/dashboard.html"])
         self.assertEqual(loaders[1:], ["filesystem", "app_directories"])
@@ -92,6 +101,24 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(re.findall(r"url '(\w+)'", link), ["vulnerable_endpoints"])
         self.assertIn("Vulnerable Endpoints", link)
         self.assertNotIn("<div", link)
+
+    def test_changes_the_name_and_icon_in_the_browser_tab(self):
+        loaders, _, log = load(TITLE)
+        self.assertEqual(loaders[0][1]["base.html"], TITLE_AFTER)
+        self.assertEqual(TITLE_AFTER.count("VulnAgent"), 1)
+        self.assertEqual(TITLE_AFTER.count("?v=vulnagent"), 2)
+        self.assertNotIn("tab icon", log)
+
+    def test_changes_only_a_name_inside_the_title(self):
+        loaders, _, log = load("<title>other</title>\n<p>DefectDojo</p>\n")
+        self.assertNotIn("base.html", loaders[0][1])
+        self.assertIn("no name found in the title", log)
+        self.assertIn("no tab icon found", log)
+
+    def test_leaves_the_weekly_activity_off_the_dashboard(self):
+        page = load("")[0][0][1]["dojo/dashboard.html"]
+        self.assertIn("{% block punchcard %}{% endblock %}", page)
+        self.assertIn("{% with punchcard=None %}{{ block.super }}{% endwith %}", page)  # nor its script
 
     def test_leaves_an_unknown_menu_alone(self):
         loaders, _, log = load("another menu\n")
