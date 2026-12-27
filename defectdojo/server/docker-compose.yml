@@ -36,6 +36,8 @@ x-django-env: &django-env
   # no Pro banner, "Book a Pro demo" link or GitHub star prompt (true in DefectDojo's default)
   DD_OS_MESSAGE_ENABLED: "${DD_OS_MESSAGE_ENABLED:-False}"
   DD_GITHUB_STAR_PROMPT_ENABLED: "${DD_GITHUB_STAR_PROMPT_ENABLED:-False}"
+  # the mail server for notifications, written to .env by email.sh; without it nothing is sent
+  DD_EMAIL_URL: "${DD_EMAIL_URL:-smtp://localhost:25}"
 
 x-django: &django
   image: "${DD_IMAGE_REGISTRY:-docker.io}/defectdojo/defectdojo-django:${DD_VERSION:?.env is missing DD_VERSION}"
