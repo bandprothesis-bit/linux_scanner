@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+<style>.s{fill:#14213D}.v{stroke:#FFFFFF}.a{stroke:#2DD4B4}@media (prefers-color-scheme:dark){.s{fill:#F4F7FB}.v{stroke:#14213D}.a{stroke:#0A8F7A}}</style>
+<path class="s" d="M50 2 91 15V46C91 72 75 89 50 98 25 89 9 72 9 46V15Z"/>
+<path class="v" fill="none" stroke-width="12.5" stroke-linecap="round" stroke-linejoin="round" d="M30.5 34 49.5 70"/>
+<path class="a" fill="none" stroke-width="12.5" stroke-linecap="round" stroke-linejoin="round" d="M49.5 70 70 31"/>
+</svg>

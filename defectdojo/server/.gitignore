@@ -11,4 +11,5 @@ extra_settings/local_settings.py
 # your logo (see branding/README.md) and the file setup.sh writes for it
 branding/*
 !branding/README.md
+!branding/default/
 docker-compose.override.yml
