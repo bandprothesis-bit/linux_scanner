@@ -3,6 +3,7 @@ import contextlib
 import datetime
 import io
 import os
+import re
 import runpy
 import sys
 import tempfile
@@ -29,14 +30,18 @@ STATUS = {  # how each page of DefectDojo 3.5.200 shows it
 }
 
 
-def load(page, status=STATUS):
+ENDPOINTS = "<h3>{{ name }}</h3>\n            {% if locations %}\n<table>{% endif %}\n{% if locations %}x{% endif %}\n"
+
+
+def load(page, status=STATUS, endpoints=ENDPOINTS):
     """Run the file as DefectDojo's settings do; return the loaders and what it logged."""
     with tempfile.TemporaryDirectory() as d:
         if page is not None:
             with open(os.path.join(d, "base.html"), "w", encoding="utf-8") as f:
                 f.write(page)
         os.mkdir(os.path.join(d, "dojo"))
-        for name, text in status.items():
+        os.mkdir(os.path.join(d, "dojo", "url"))
+        for name, text in {**status, "url/list.html": endpoints}.items():
             with open(os.path.join(d, "dojo", name), "w", encoding="utf-8") as f:
                 f.write(text)
         inner = ["filesystem", "app_directories"]
@@ -56,7 +61,8 @@ class MenuTest(unittest.TestCase):
             """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + FOOTER.replace("%s", ""))
         self.assertIn("vulnagent_machines", loaders[0][1]["dojo/dashboard.html"])
         self.assertEqual(loaders[1:], ["filesystem", "app_directories"])
-        self.assertEqual(processors, ["other", "dojo.settings.vulnagent_menu.machines"])
+        self.assertEqual(processors, ["other", "dojo.settings.vulnagent_menu.machines",
+                                      "dojo.settings.vulnagent_menu.critical_machines"])
         self.assertEqual(log, "")
 
     def test_leaves_an_unknown_menu_alone(self):
@@ -88,6 +94,26 @@ class MenuTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as log:
             self.assertIsNone(module["machines"](None)["vulnagent_machines"]())
         self.assertIn("can't count", log.getvalue())
+
+    def test_lists_the_critical_machines_above_the_endpoints(self):
+        pages = load("")[0][0][1]
+        page = pages["dojo/url/list.html"]
+        self.assertEqual(page.count("vulnagent/critical_machines.html"), 1)
+        self.assertLess(page.index("critical_machines.html"), page.index("{% if locations %}"))
+        self.assertIn("url_name == 'vulnerable_endpoints'", page)  # not on the other endpoint pages
+        self.assertEqual(re.sub(r".*critical_machines.*\n", "", page), ENDPOINTS)
+        self.assertIn("vulnagent_critical_machines", pages["vulnagent/critical_machines.html"])
+
+    def test_leaves_an_unknown_endpoints_page_alone(self):
+        loaders, _, log = load("", endpoints="other")
+        self.assertNotIn("dojo/url/list.html", loaders[0][1])
+        self.assertIn("no place for the critical machines", log)
+
+    def test_query_failure_hides_the_critical_machines(self):
+        module = runpy.run_path(MENU)
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            self.assertIsNone(module["critical_machines"](None)["vulnagent_critical_machines"]())
+        self.assertIn("can't list", log.getvalue())
 
     def test_replaces_the_status_on_the_pages(self):
         pages = load("")[0][0][1]

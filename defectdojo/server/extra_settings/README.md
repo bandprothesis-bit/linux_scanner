@@ -6,5 +6,5 @@ DefectDojo's documentation on `local_settings.py`. This README itself is ignored
 
 `setup.sh` creates `local_settings.py` if it is missing and adds a line that loads
 `vulnagent_menu.py`, which puts *AI-Agents* in the Findings menu, leaves only *Active Engagements* in the Engagements menu, puts *Machines* on the dashboard, removes the text
-at the bottom of the pages, and shows the date of the last scan as the status of the agents' engagements. Your own settings in that file stay. After a change here, run `sudo ./setup.sh`: it restarts DefectDojo when these files
+at the bottom of the pages, shows the date of the last scan as the status of the agents' engagements, and lists the machines with open Critical or High vulnerabilities on *Endpoints → Vulnerable Endpoints*. Your own settings in that file stay. After a change here, run `sudo ./setup.sh`: it restarts DefectDojo when these files
 are newer than what it runs with.
