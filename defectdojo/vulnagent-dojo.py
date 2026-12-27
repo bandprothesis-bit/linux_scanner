@@ -87,6 +87,21 @@ def report_path(cfg):
                      % ", ".join(d for d in dirs if d))
 
 
+def upload_record_path(cfg):
+    """Next to the reports folder: which DefectDojo test the last upload went into."""
+    agent = read_json(cfg["agent_config"]) or {}
+    return os.path.join(agent.get("state_dir") or "/var/lib/vulnagent", "defectdojo-uploads.json")
+
+
+def save_upload_record(path, record):
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(record, f, indent=1)
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        print("cannot write %s: %s" % (path, e.strerror), file=sys.stderr)
+
+
 def clip(s, n):
     s = s or ""
     return s if len(s) <= n else s[:n - 3] + "..."
@@ -328,26 +343,57 @@ def upload(cfg, rep, doc):
         "scan_date": date,
         "version": doc["version"],
     }
-    body, ctype = multipart(fields, "vulnagent-%s.json" % host, json.dumps(doc).encode("utf-8"))
-    req = urllib.request.Request(url + "/api/v2/reimport-scan/", data=body, headers={
-        "Authorization": "Token " + token, "Content-Type": ctype, "Accept": "application/json",
-        "User-Agent": "vulnagent-dojo/" + VERSION})
+    # The test that this machine uploaded into last time. It proves that an asset is this machine's
+    # own after somebody moved it to another organization: the name alone doesn't, because another
+    # machine there can have the same one.
+    record_path = upload_record_path(cfg)
+    record = read_json(record_path)
+    if not isinstance(record, dict):
+        record = {}
+    key = "|".join((url, product, cfg["engagement_name"], cfg["test_title"]))
+    moved = False
     if cfg["ca_file"]:
         ctx = ssl.create_default_context(cafile=cfg["ca_file"])
     elif not cfg["verify_tls"]:
         ctx = ssl._create_unverified_context()
     else:
         ctx = None
-    try:
-        with urllib.request.urlopen(req, timeout=cfg["timeout"], context=ctx) as r:
-            res = json.loads(r.read().decode("utf-8") or "{}")
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:2000]
-        hint = {401: " (wrong API token?)", 403: " (the token user may not upload into this organization: run ./setup.sh --organization on the DefectDojo server)",
-                400: " (check product_type exists or that the user may create products)"}.get(e.code, "")
-        raise SystemExit("DefectDojo returned HTTP %d%s:\n%s" % (e.code, hint, detail))
-    except (urllib.error.URLError, socket.timeout, OSError) as e:
-        raise SystemExit("cannot reach DefectDojo at %s: %s" % (url, getattr(e, "reason", e)))
+    while True:
+        body, ctype = multipart(fields, "vulnagent-%s.json" % host, json.dumps(doc).encode("utf-8"))
+        req = urllib.request.Request(url + "/api/v2/reimport-scan/", data=body, headers={
+            "Authorization": "Token " + token, "Content-Type": ctype, "Accept": "application/json",
+            "User-Agent": "vulnagent-dojo/" + VERSION})
+        try:
+            with urllib.request.urlopen(req, timeout=cfg["timeout"], context=ctx) as r:
+                res = json.loads(r.read().decode("utf-8") or "{}")
+            break
+        except urllib.error.HTTPError as e:
+            detail = " ".join(e.read().decode("utf-8", "replace").split())
+            conflict = e.code == 400 and "conflict with the supplied product type" in detail
+            if conflict and not moved and record.get(key):
+                # moved to another organization: name the test of the last upload instead of the organization
+                moved = True
+                del fields["product_type_name"]
+                fields["test"] = str(record[key])
+                continue
+            hint = {401: " (wrong API token?)", 403: " (the token user may not upload into this organization: run ./setup.sh --organization on the DefectDojo server)"}.get(e.code, "")
+            if moved and e.code == 403:
+                hint = (" (asset '%s' was moved to another organization, where the token user may not upload: run ./setup.sh"
+                        " --organization with the name of that organization on the DefectDojo server)" % product)
+            elif conflict or (moved and e.code == 400):
+                hint = (" (asset '%s' is not in the organization '%s'. If this machine was moved, set product_type in"
+                        " defectdojo.json to its new organization. If it is another machine with the same name, set another"
+                        " product_name)" % (product, cfg["product_type"]))
+            raise SystemExit("DefectDojo returned HTTP %d%s: %s" % (e.code, hint, clip(detail, 2000)))
+        except (urllib.error.URLError, socket.timeout, OSError) as e:
+            raise SystemExit("cannot reach DefectDojo at %s: %s" % (url, getattr(e, "reason", e)))
+    if moved:
+        print("asset '%s' is no longer in the organization '%s': uploaded to it in its new organization"
+              % (product, cfg["product_type"]))
+    test = res.get("test_id") or res.get("test")
+    if test and record.get(key) != test:
+        record[key] = test
+        save_upload_record(record_path, record)
     return product, res
 
 

@@ -97,6 +97,12 @@ After its first upload, each machine appears under *Assets → All Assets*, in t
 
 DefectDojo 3 calls products *assets* and product types *organizations*. The API and the agents' settings keep the old names (`product_type`, `product_name`, `-ProductType`).
 
+### Move a machine to another organization
+
+Change the organization on the asset's *Edit* page. The machine keeps uploading into the same asset, with its history. For an organization the agents don't use yet, first let them in, once per organization: `sudo ./setup.sh --organization "Site B servers"`. Until then their uploads fail with HTTP 403.
+
+The agent recognizes its own asset by the DefectDojo test that it uploaded into last time. If it has no record of that (it never uploaded with this agent version, or its data folder was deleted), the upload fails with HTTP 400 and the log says why: set `product_type` in the machine's `defectdojo.json` to the new organization. This also keeps two machines with the same name in different organizations apart: the second one gets the same error, and needs its own `product_name`.
+
 ## Daily operation
 
 Run these in the folder, as root.
