@@ -1,4 +1,4 @@
-"""Five changes to DefectDojo's pages, for which it has no setting:
+"""Six changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - Only "Active Engagements" in the Engagements menu. The pages of the other entries still open by
@@ -9,14 +9,16 @@
 - The date of the last scan as the status of the agents' engagements. DefectDojo never ends an
   engagement that keeps receiving scans, so it would say "In Progress" for ever. Only the text on
   the pages changes: the engagement stays active, and the API still says "In Progress".
+- The machines with open Critical or High vulnerabilities on Endpoints > Vulnerable Endpoints. The
+  agents report assets and findings, not endpoints, so that page would stay empty.
 
 They are made in memory each time DefectDojo starts, to the page templates of the version that
 is running, and Django finds them before DefectDojo's own. If a later version changes a page so
 that there is no place for a change, that part stays as DefectDojo ships it.
 
 setup.sh loads this file from local_settings.py. DefectDojo's settings run it in their own
-scope, which is where TEMPLATES comes from. Django also imports it as a module, for machines()
-and engagement_status().
+scope, which is where TEMPLATES comes from. Django also imports it as a module, for machines(),
+critical_machines() and engagement_status().
 """
 import os
 import re
@@ -64,6 +66,68 @@ def machines(request):
             print(f"vulnagent_menu: can't count the machines: {e!r}", file=sys.stderr)
             return None
     return {"vulnagent_machines": count}
+
+
+# One row for each machine, in place of "No endpoints found."; real endpoints stay listed below it.
+CRITICAL_MACHINES = """{% load i18n %}{% with machines=vulnagent_critical_machines %}{% if machines is not None %}
+<style>#no_endpoints { display: none; }</style>
+{% if machines.paginator.count %}
+    <div class="clearfix">{% include "dojo/paging_snippet.html" with page=machines prefix="machines_" page_size=True %}</div>
+    <div class="table-responsive panel panel-default">
+        <table id="vulnagent-critical-machines" class="table table-condensed table-striped table-hover">
+            <thead><tr>
+                <th scope="col">Machine</th>
+                <th scope="col">Organization</th>
+                <th scope="col" class="text-center">Critical</th>
+                <th scope="col" class="text-center">High</th>
+                <th scope="col" class="text-center">Known exploited</th>
+                <th scope="col">Last scan</th>
+            </tr></thead>
+            <tbody>
+            {% for m in machines %}{% url 'product_open_findings' m.product as findings %}<tr>
+                <td><a href="{% url 'view_product' m.product %}"><b>{{ m.name }}</b></a></td>
+                <td>{{ m.organization }}</td>
+                <td class="text-center">{% if m.critical %}<a href="{{ findings }}?severity=Critical&amp;not_tags=hardening"><span class="label severity severity-Critical">{{ m.critical }}</span></a>{% else %}0{% endif %}</td>
+                <td class="text-center">{% if m.high %}<a href="{{ findings }}?severity=High&amp;not_tags=hardening"><span class="label severity severity-High">{{ m.high }}</span></a>{% else %}0{% endif %}</td>
+                <td class="text-center">{% if m.exploited %}<a href="{{ findings }}?severity=Critical&amp;severity=High&amp;known_exploited=true&amp;not_tags=hardening"><b>{{ m.exploited }}</b></a>{% else %}0{% endif %}</td>
+                <td>{{ m.last_scan|date:"DATE_FORMAT" }}</td>
+            </tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% else %}
+    <p class="text-center" id="vulnagent-no-critical-machines">No machine has open Critical or High vulnerabilities.</p>
+{% endif %}
+<p class="text-muted">Machines with open Critical or High vulnerabilities, the most Critical ones first. A machine leaves this list when a new scan no longer finds them. Hardening findings are not counted.</p>
+{% endif %}{% endwith %}
+"""
+
+
+def critical_machines(request):
+    """Context processor. The query runs only on the page that shows the list."""
+    def page():
+        try:
+            from django.db.models import Count, F, Max, Q  # noqa: PLC0415
+            from dojo.finding.queries import get_authorized_findings  # noqa: PLC0415
+            from dojo.utils import get_page_items  # noqa: PLC0415
+            found = get_authorized_findings("view", user=request.user).filter(
+                active=True, duplicate=False, false_p=False, risk_accepted=False, out_of_scope=False,
+                is_mitigated=False, severity__in=("Critical", "High"),
+            ).exclude(tags__name="hardening")
+            product = "test__engagement__product"
+            rows = found.order_by().values(
+                product=F(product), name=F(product + "__name"), organization=F(product + "__prod_type__name"),
+            ).annotate(
+                critical=Count("id", filter=Q(severity="Critical"), distinct=True),
+                high=Count("id", filter=Q(severity="High"), distinct=True),
+                exploited=Count("id", filter=Q(known_exploited=True), distinct=True),
+                last_scan=Max("test__target_end"),  # each upload moves it to the date of the scan
+            ).order_by("-critical", "-high", "-exploited", "name")
+            return get_page_items(request, rows, 25, prefix="machines_")
+        except Exception as e:  # noqa: BLE001 - a later version changed this; the page itself must still open
+            print(f"vulnagent_menu: can't list the critical machines: {e!r}", file=sys.stderr)
+            return None
+    return {"vulnagent_critical_machines": page}
 
 
 AGENT_USER = "vulnagent"  # setup.sh creates it; whoever uploads first is the engagement's lead
@@ -127,6 +191,24 @@ def _status_pages(directory):
     return pages
 
 
+def _endpoints_page(directory):
+    """DefectDojo's list of endpoints, with the machines above it on "Vulnerable Endpoints"."""
+    name = "dojo/url/list.html"
+    try:
+        with open(os.path.join(directory, name), encoding="utf-8") as f:
+            page, found = re.subn(
+                r"^[ \t]*\{% if locations %\}",
+                "{% if request.resolver_match.url_name == 'vulnerable_endpoints' and not product_tab %}"
+                '{% include "vulnagent/critical_machines.html" %}{% endif %}\n'
+                r"\g<0>", f.read(), count=1, flags=re.M)
+    except OSError:
+        found = 0
+    if not found:
+        print(f"vulnagent_menu: no place for the critical machines in this DefectDojo's {name}", file=sys.stderr)
+        return {}
+    return {name: page, "vulnagent/critical_machines.html": CRITICAL_MACHINES}
+
+
 def _add(templates):
     # the link is a copy of the one to "Risk Accepted Findings", so it looks the same
     beside = re.compile(
@@ -156,11 +238,13 @@ def _add(templates):
         if page != shipped:
             pages["base.html"] = page
         pages.update(_status_pages(templates[0]["DIRS"][0]))
+        pages.update(_endpoints_page(templates[0]["DIRS"][0]))
         options = templates[0]["OPTIONS"]
         loaders = options["loaders"]
         if loaders[0][0] == "django.template.loaders.cached.Loader":  # always, except in debug mode
             loaders = loaders[0][1]
         options["context_processors"].append("dojo.settings.vulnagent_menu.machines")
+        options["context_processors"].append("dojo.settings.vulnagent_menu.critical_machines")
         options.setdefault("builtins", []).append("dojo.settings.vulnagent_menu")  # for the filter
         loaders.insert(0, ("django.template.loaders.locmem.Loader", pages))
     except (OSError, LookupError, TypeError, AttributeError) as e:
