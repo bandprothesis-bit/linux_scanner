@@ -45,12 +45,13 @@ If the server has no internet access, copy the `windows` folder to it (for examp
 $env:DD_API_TOKEN = '<your-api-key>'; powershell -ExecutionPolicy Bypass -File .\install.ps1 -Url https://<dojo-server>:8443
 ```
 
-The installer does four things:
+The installer does five things:
 
 1. Copies the agent (which includes the AI agent scan) and the hardening script to `C:\Program Files\vulnagent\`.
 2. Writes `C:\ProgramData\vulnagent\defectdojo.json`. Only SYSTEM and Administrators can read that folder, because the file holds the key.
 3. Creates the scheduled task **vulnagent**, which runs daily at 03:30 plus up to 45 minutes of random delay, and the task **vulnagent-hardening** at the same time. The hardening check only checks and reports; it changes nothing. An earlier install's **vulnagent-ai** task and script are removed: the **vulnagent** task does the AI agent scan now.
 4. Runs the first scan (with the AI agent scan) and hardening check. The scan takes 2–10 minutes, mostly the Windows Update search. Then the server appears in DefectDojo under **Assets → All Assets**.
+5. Checks whose API key it is, and warns if it belongs to a DefectDojo administrator. Every machine holds the key, so use the one of the user `vulnagent` (`sudo ./setup.sh --agent-token` on the DefectDojo server), which can't delete anything. To check a machine later: `& "C:\Program Files\vulnagent\vulnagent-win.ps1" -CheckKey`.
 
 Installer options:
 
