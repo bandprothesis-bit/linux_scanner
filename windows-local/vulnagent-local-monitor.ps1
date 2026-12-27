@@ -9,7 +9,8 @@
     concurrent task races on reports\index.html):
 
       0. Pre-flight guards:
-         - Single-instance lockfile (monitor.lock) with stale PID recovery.
+         - Single instance: monitor.lock is held open while a run is active.
+           Windows lets go of it when the run ends or crashes.
          - Optional freshness guard (-MinIntervalHours) so startup catch-up
            triggers skip redundant runs when today's scan already succeeded.
          - Optional network-readiness wait (-WaitForNetworkSeconds) so tasks
@@ -82,11 +83,17 @@ $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powe
 $ScanScript = Join-Path $PSScriptRoot 'vulnagent-local-scan.ps1'
 $HardenScript = Join-Path $PSScriptRoot 'vulnagent-local-harden.ps1'
 
+function Initialize-DataDir {
+    if (Test-Path -LiteralPath $DataDir) { return }
+    # same access as install-local.ps1 sets: SYSTEM and Administrators only
+    New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+    & icacls.exe $DataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+}
+
 function Write-MonitorLog([string]$Message) {
     $line = '{0} {1}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $Message
     Write-Host $Message
     try {
-        if (-not (Test-Path -LiteralPath $DataDir)) { New-Item -ItemType Directory -Force -Path $DataDir | Out-Null }
         if ((Test-Path -LiteralPath $LogFile) -and (Get-Item -LiteralPath $LogFile).Length -gt 2MB) {
             Move-Item -LiteralPath $LogFile -Destination "$LogFile.1" -Force
         }
@@ -101,6 +108,13 @@ function Read-JsonSafe([string]$Path) {
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
         return ($raw | ConvertFrom-Json)
     } catch { return $null }
+}
+
+# the report of this run, or nothing: after a failed or skipped step the file is still that of an earlier run
+function Read-NewReport([string]$Kind, [datetime]$Since) {
+    $file = Join-Path $ReportDir "$Kind.json"
+    if (-not (Test-Path -LiteralPath $file) -or (Get-Item -LiteralPath $file).LastWriteTime -lt $Since) { return $null }
+    Read-JsonSafe $file
 }
 
 function Write-JsonAtomic([string]$Path, $Object) {
@@ -165,33 +179,25 @@ function Wait-ForNetwork([int]$MaxSeconds) {
     $false
 }
 
+# The open file is the lock, not its content: a process ID in it could belong to another program after a restart,
+# and then every later run would be skipped.
+$script:LockStream = $null
 function Enter-MonitorLock {
-    if (-not (Test-Path -LiteralPath $DataDir)) { New-Item -ItemType Directory -Force -Path $DataDir | Out-Null }
-    if (Test-Path -LiteralPath $LockFile) {
-        $existing = Read-JsonSafe $LockFile
-        if ($existing -and $existing.pid) {
-            $proc = Get-Process -Id ([int]$existing.pid) -ErrorAction SilentlyContinue
-            if ($proc -and $proc.Id -ne $PID) {
-                Write-MonitorLog "another vulnagent-local-monitor instance is already running (PID $($existing.pid), started $($existing.started)); skipping"
-                return $false
-            }
-            Write-MonitorLog "removing stale lockfile from exited PID $($existing.pid)"
-        }
-        Remove-Item -LiteralPath $LockFile -Force -ErrorAction SilentlyContinue
+    try {
+        $script:LockStream = [IO.File]::Open($LockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        return $true
+    } catch {
+        $e = $_.Exception
+        while ($e.InnerException) { $e = $e.InnerException }
+        if ($e -isnot [IO.IOException]) { throw }
+        Write-MonitorLog 'another vulnagent-local-monitor run is active (monitor.lock is in use); skipping this one'
+        return $false
     }
-    Write-JsonAtomic $LockFile ([ordered]@{ pid = $PID; started = (Get-Date).ToString('s'); host = $env:COMPUTERNAME })
-    $true
 }
 
 function Exit-MonitorLock {
-    try {
-        if (Test-Path -LiteralPath $LockFile) {
-            $existing = Read-JsonSafe $LockFile
-            if (-not $existing -or [int]$existing.pid -eq $PID) {
-                Remove-Item -LiteralPath $LockFile -Force -ErrorAction SilentlyContinue
-            }
-        }
-    } catch { }
+    if ($script:LockStream) { $script:LockStream.Dispose(); $script:LockStream = $null }
+    Remove-Item -LiteralPath $LockFile -Force -ErrorAction SilentlyContinue
 }
 
 function Show-MonitorStatus {
@@ -222,7 +228,7 @@ function Show-MonitorStatus {
     $sum = Read-JsonSafe $SummaryPath
     Write-Output ''
     if (-not $sum) {
-        Write-Output "Latest Summary: none found yet at $SummaryPath"
+        Write-Output "Latest Summary: none at $SummaryPath, or no access to it (run this from an elevated PowerShell)"
         return
     }
     Write-Output "Latest Run:       $($sum.generated)  ($($sum.agent), duration $($sum.duration_seconds)s)"
@@ -254,6 +260,7 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run vulnagent-local-monitor.ps1 from an elevated PowerShell (or as SYSTEM).'
 }
 
+Initialize-DataDir
 $cfg = Read-JsonSafe $ConfigPath
 $lockAcquired = $false
 $startedAt = Get-Date
@@ -278,7 +285,7 @@ try {
     $lockAcquired = Enter-MonitorLock
     if (-not $lockAcquired) { exit 0 }
 
-    Write-MonitorLog "vulnagent-local-monitor $VERSION starting on $env:COMPUTERNAME"
+    Write-MonitorLog "vulnagent-local-monitor $VERSION starting on $env:COMPUTERNAME (PID $PID)"
     [void](Wait-ForNetwork $WaitForNetworkSeconds)
 
     $codes = @()
@@ -321,9 +328,9 @@ try {
     }
 
     # 3. Build unified monitoring summary JSON
-    $scanJson = Read-JsonSafe (Join-Path $ReportDir 'scan.json')
-    $aiJson = Read-JsonSafe (Join-Path $ReportDir 'ai.json')
-    $hardenJson = Read-JsonSafe (Join-Path $ReportDir 'hardening.json')
+    $scanJson = Read-NewReport 'scan' $startedAt
+    $aiJson = Read-NewReport 'ai' $startedAt
+    $hardenJson = Read-NewReport 'hardening' $startedAt
     $totalSecs = [int][Math]::Round(((Get-Date) - $startedAt).TotalSeconds)
 
     $scanKev = if ($scanJson -and $scanJson.summary -and $null -ne $scanJson.summary.kev_findings) { [int]$scanJson.summary.kev_findings } else { 0 }

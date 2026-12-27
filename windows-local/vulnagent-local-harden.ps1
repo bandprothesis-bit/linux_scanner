@@ -2,7 +2,8 @@
 .SYNOPSIS
     vulnagent-local hardening for Windows: checks the machine against the
     Microsoft security baselines, applies the recommended settings when asked,
-    and writes the reports on this machine. Nothing is sent to a server.
+    and writes the reports on this machine. Nothing is sent to a server, unless
+    you set up a webhook for alerts.
 
 .DESCRIPTION
     The checks come from the Microsoft Security Compliance Toolkit baselines:
@@ -58,8 +59,24 @@
     it back. In a domain, settings that a Group Policy sets win over local
     changes: apply the Microsoft baseline GPOs there instead.
 
+    -Apply looks at what the machine does (domain controller, SQL Server,
+    Exchange, WinRM, Remote Desktop, Hyper-V, file or print server, cluster) and
+    leaves out checks that can disturb it, with the reason in the log. Apply
+    them after testing with -ForceWorkloads. Most of these checks are "review"
+    ones, so this matters most with -Apply all. "workload_aware": false or
+    -NoWorkloadGuard turns it off.
+
+    -Apply auto is -Apply safe for unattended runs (install-local.ps1
+    -AutoHardenSafe): it also leaves out every check that was put back with
+    -Undo, so the next night doesn't bring back a setting that caused trouble.
+    Apply such a check again with -Apply safe.
+
+    Newly failing checks are also written to the Application event log (source
+    vulnagent-local, ID 4103).
+
     Needs Windows PowerShell 5.1 and an elevated prompt (or SYSTEM). Makes no
-    network connections, except to the local SQL Server instances.
+    network connections, except to the local SQL Server instances and your
+    webhook, if you set one.
 
     Exit codes: 0 done, 2 some checks or changes failed, 3 failed (no report
     written).
@@ -110,6 +127,7 @@ $DataDir = Join-Path "$env:SystemDrive\" 'vulnagent-local'   # C:\vulnagent-loca
 if (-not $ConfigPath) { $ConfigPath = Join-Path $DataDir 'config.json' }
 $LogFile = Join-Path $DataDir 'hardening.log'
 $BackupDir = Join-Path $DataDir 'hardening'
+$UndoneFile = Join-Path $BackupDir 'undone-checks.json'
 
 $DefaultConfig = [ordered]@{
     hardening_exclude        = @()                # accepted deviations: check IDs (wildcards allowed)
@@ -179,6 +197,7 @@ function Get-Clip([string]$Text, [int]$Max) {
     $Text.Substring(0, $Max - 3) + '...'
 }
 
+$script:ConfigError = $null
 function Read-Config([string]$Path) {
     $cfg = [ordered]@{}
     foreach ($k in $DefaultConfig.Keys) { $cfg[$k] = $DefaultConfig[$k] }
@@ -192,11 +211,30 @@ function Read-Config([string]$Path) {
                 }
             }
         } catch {
-            Write-Log "WARN config $Path is invalid JSON ($($_.Exception.Message)); using defaults"
+            $script:ConfigError = "$Path is not valid JSON: $($_.Exception.Message)"
+            Write-Log "WARN $script:ConfigError; using the defaults"
         }
     }
     $cfg
 }
+
+# TLS 1.2, plus 1.3 where Windows supports it (Windows 11, Server 2022): older versions list 1.3 but can't use it
+function Enable-ModernTls {
+    $p = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+    if ([Environment]::OSVersion.Version.Build -ge 20348) {
+        try { [Net.ServicePointManager]::SecurityProtocol = $p -bor 12288; return } catch { }   # .NET before 4.8
+    }
+    [Net.ServicePointManager]::SecurityProtocol = $p
+}
+
+# The URL of a Slack, Teams or Discord webhook is a password: anyone who has it can post. Log only the server.
+function Format-WebhookUrl([string]$Url) {
+    if ($Url -match '^(https?://[^/?#@]+)([/?#]|$)') { return $Matches[1] + '/...' }
+    '(webhook)'
+}
+
+# the alerts list the machine's weaknesses, so they are only sent encrypted
+function Test-WebhookUrl([string]$Url) { $Url -match '^https://[^/\s]+' }
 
 function Write-AppEvent([string]$Source, [int]$EventId, [string]$EntryType, [string]$Message) {
     if (-not [Diagnostics.EventLog]::SourceExists($Source)) {
@@ -320,6 +358,7 @@ function Get-WorkloadGuards($H) {
         & $addGuard 'SYS-16' 'Print Server workload detected (shared printers active)'
     }
     if ($wl -contains 'winrm') {
+        & $addGuard 'WRM-01' 'WinRM active listener detected (verify that no tool connects with Basic authentication or over plain HTTP)'
         & $addGuard 'WRM-02' 'WinRM active listener detected (verify HTTPS/Kerberos before restricting client/service)'
     }
     if ($wl -contains 'rds') {
@@ -3571,6 +3610,7 @@ function Invoke-Undo([string]$Which, $All, $Errs) {
         } catch { $Errs.Add("undo $($x.id): $($_.Exception.Message)") }
     }
     if (-not $DryRun) {
+        Update-UndoneChecks $done @()
         if ($Errs.Count -eq 0) {
             $parent = Split-Path -Path $file -Parent
             $leaf = (Split-Path -Path $file -Leaf) -replace '^backup-', 'undone-'
@@ -3580,6 +3620,23 @@ function Invoke-Undo([string]$Which, $All, $Errs) {
         }
     }
     $done
+}
+
+# Checks that were put back with -Undo and not applied by hand again since (check ID -> when). -Apply auto leaves
+# them alone: otherwise the next nightly run would bring back the setting that somebody just had to undo.
+function Get-UndoneChecks {
+    $map = @{}
+    if (Test-Path -LiteralPath $UndoneFile) {
+        foreach ($p in (Get-Content -LiteralPath $UndoneFile -Raw | ConvertFrom-Json).PSObject.Properties) { $map[$p.Name] = "$($p.Value)" }
+    }
+    $map
+}
+
+function Update-UndoneChecks([string[]]$Undone, [string[]]$Applied) {
+    $map = Get-UndoneChecks
+    foreach ($id in $Undone) { if ($id) { $map[$id] = (Get-Date).ToString('yyyy-MM-dd HH:mm') } }
+    foreach ($id in $Applied) { if ($id) { $map.Remove($id) } }
+    if ($map.Count -or (Test-Path -LiteralPath $UndoneFile)) { Write-JsonFile $UndoneFile $map }
 }
 
 function Export-PreChangeSnapshot([string]$Stamp) {
@@ -3596,6 +3653,7 @@ function Invoke-Main {
         Initialize-DataDir
         if ($Apply -and $Undo) { throw 'use either -Apply or -Undo, not both' }
         $cfg = Read-Config $ConfigPath
+        if ($Apply -and $script:ConfigError) { throw "nothing applied, because hardening_exclude can't be read: $script:ConfigError" }
         $hi = Get-HostInfo
         $ctx = New-Context
         $all = @(Get-Catalog $hi)
@@ -3660,8 +3718,12 @@ function Invoke-Main {
             $candidates = @($results | Where-Object { $_.status -eq 'fail' -and $levels -contains $_.fix -and
                 (-not $Only -or (Test-IdMatch $_.id $_.area $Only)) -and -not (Test-IdMatch $_.id $_.area $Exclude) })
             $todo = New-Object Collections.Generic.List[object]
+            $undoneBefore = if ($Apply -eq 'auto') { Get-UndoneChecks } else { @{} }
             foreach ($r in $candidates) {
-                if (-not $ForceWorkloads -and $wlGuards.Contains($r.id)) {
+                if ($undoneBefore.ContainsKey($r.id)) {
+                    $guardedSkipped.Add([pscustomobject]@{ id = $r.id; title = $r.title; reason = "put back with -Undo on $($undoneBefore[$r.id])" })
+                    Write-Log "  skipped $($r.id) (it was put back with -Undo; apply it again with -Apply safe -Only $($r.id))"
+                } elseif (-not $ForceWorkloads -and $wlGuards.Contains($r.id)) {
                     $reason = $wlGuards[$r.id]
                     $guardedSkipped.Add([pscustomobject]@{ id = $r.id; title = $r.title; reason = $reason })
                     Write-Log "  skipped $($r.id) (workload guard: $reason; pass -ForceWorkloads to override)"
@@ -3671,7 +3733,7 @@ function Invoke-Main {
             }
             $left = @($results | Where-Object { $_.status -eq 'fail' -and $_.fix -eq 'review' -and ($Apply -eq 'safe' -or $Apply -eq 'auto') -and
                 (-not $Only -or (Test-IdMatch $_.id $_.area $Only)) })
-            Write-Log ("{0}: {1} checks to fix ({2} protected by workload guard)" -f $(if ($DryRun) { "-Apply $Apply -DryRun, changing nothing" } else { "-Apply $Apply" }), $todo.Count, $guardedSkipped.Count)
+            Write-Log ("{0}: {1} checks to fix ({2} left out by the workload guard or an earlier -Undo)" -f $(if ($DryRun) { "-Apply $Apply -DryRun, changing nothing" } else { "-Apply $Apply" }), $todo.Count, $guardedSkipped.Count)
             $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
             $backupFile = Join-Path $BackupDir "backup-$stamp.json"
             $backup = [ordered]@{ created = (Get-Date).ToString('s'); host = $hi.host; workloads = @($hi.workloads); agent = "vulnagent-local-harden $VERSION"; changes = @() }
@@ -3685,7 +3747,6 @@ function Invoke-Main {
                     $changes.Add([pscustomobject]@{ id = $r.id; title = $r.title })
                     continue
                 }
-                $prevBackupCount = @($backup.changes).Count
                 try {
                     # write backup entry before applying so an abrupt crash still has rollback data
                     $backup.changes = @($backup.changes) + @([pscustomobject]@{ id = $r.id; title = $r.title; state = $r.state })
@@ -3695,10 +3756,8 @@ function Invoke-Main {
                     if ($r.check.reboot) { $restart = $true }
                     Write-Log "  fixed $($r.id) $($r.title)"
                 } catch {
-                    # roll back the tentative backup entry so failed checks are not left in backup.json
-                    $backup.changes = if ($prevBackupCount -gt 0) { @($backup.changes[0..($prevBackupCount - 1)]) } else { @() }
-                    if (@($backup.changes).Count -gt 0) { Save-Backup $backupFile $backup }
-                    elseif (Test-Path -LiteralPath $backupFile) { Remove-Item -LiteralPath $backupFile -Force -ErrorAction SilentlyContinue }
+                    # a check can have several settings, and some may have changed before the error:
+                    # the backup keeps the old values, and -Undo writes back what is unchanged without harm
                     $errs.Add("$($r.id): $($_.Exception.Message)")
                 }
             }
@@ -3706,6 +3765,7 @@ function Invoke-Main {
                 Write-Log ("  {0} failed checks are marked 'review' and need -Apply all: {1}" -f $left.Count, (($left | ForEach-Object { $_.id }) -join ', '))
             }
             if ($changes.Count -and -not $DryRun) {
+                if ($Apply -ne 'auto') { Update-UndoneChecks @() @($changes | ForEach-Object { $_.id }) }
                 Write-Log "  backup of the old values: $backupFile (undo: vulnagent-local-harden.ps1 -Undo last)"
                 $ctx = New-Context
                 $results = @(Invoke-Audit $catalog $ctx $accepted)
@@ -3783,16 +3843,19 @@ function Invoke-Main {
                 } catch { Write-Log "WARN event log alert failed: $($_.Exception.Message)" }
             }
             $whUrl = "$($cfg.alert_webhook_url)".Trim()
-            if ($whUrl -and (-not $cfg.alert_on_new_only -or $newAlertable.Count -gt 0)) {
+            $shownUrl = Format-WebhookUrl $whUrl
+            if ($whUrl -and -not (Test-WebhookUrl $whUrl)) {
+                Write-Log "WARN alert not sent: the webhook address must start with https:// ($shownUrl)"
+            } elseif ($whUrl -and (-not $cfg.alert_on_new_only -or $newAlertable.Count -gt 0)) {
                 try {
-                    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 12288 -bor 3072 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 }
+                    Enable-ModernTls
                     $fmt = "$($cfg.alert_webhook_format)".ToLower()
                     $whPayload = if ($fmt -eq 'slack' -or $fmt -eq 'discord' -or $fmt -eq 'teams') {
                         $txt = "vulnagent-local (hardening) on $($hi.host): score $score%, $($newAlertable.Count) newly failing check(s) >= $($cfg.alert_min_severity)."
                         if ($newAlertable.Count -gt 0) {
                             $txt += "`n" + ((@($newAlertable | Select-Object -First 10 | ForEach-Object { "- [$($_.severity)] $($_.title)" })) -join "`n")
                         }
-                        if ($fmt -eq 'discord') { [ordered]@{ content = $txt } } else { [ordered]@{ text = $txt } }
+                        if ($fmt -eq 'discord') { [ordered]@{ content = (Get-Clip $txt 2000) } } else { [ordered]@{ text = $txt } }
                     } else {
                         [ordered]@{
                             schema_version = '1.1'
@@ -3818,8 +3881,8 @@ function Invoke-Main {
                     }
                     $body = ConvertTo-Json -InputObject $whPayload -Depth 8 -Compress
                     Invoke-RestMethod -Uri $whUrl -Method Post -Body $body -ContentType 'application/json; charset=utf-8' -Headers $headers -TimeoutSec 30 -UseBasicParsing | Out-Null
-                    Write-Log "alert: sent hardening webhook notification ($($newAlertable.Count) new failure(s)) to $whUrl"
-                } catch { Write-Log "WARN hardening webhook alert failed ($whUrl): $($_.Exception.Message)" }
+                    Write-Log "alert: sent hardening webhook notification ($($newAlertable.Count) new failure(s)) to $shownUrl"
+                } catch { Write-Log "WARN hardening webhook alert failed ($shownUrl): $($_.Exception.Message)" }
             }
         }
         Write-Log "report: $(Join-Path $DataDir 'reports\hardening.html')"

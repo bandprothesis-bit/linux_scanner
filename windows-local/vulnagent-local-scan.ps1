@@ -3,11 +3,12 @@
     vulnagent-local scan for Windows: finds missing Windows security updates,
     end-of-life Windows versions, outdated runtimes and applications, and the
     AI agents on the machine and the risks they bring, and writes the reports
-    on this machine. Nothing is sent to a server.
+    on this machine. Nothing is sent to a server, unless you set up a webhook
+    for alerts.
 
 .DESCRIPTION
-    install-local.ps1 sets this up as the nightly "vulnagent-local-scan"
-    scheduled task (runs as SYSTEM). Each run does two scans.
+    install-local.ps1 sets up vulnagent-local-monitor.ps1 as a daily scheduled
+    task (runs as SYSTEM), which starts this script. Each run does two scans.
 
     The vulnerability scan:
 
@@ -23,6 +24,8 @@
       * checks IIS hosts for the December 2026 classic ASP.NET / .NET Framework
         remote code execution bug NemesIIS (CVE-2026-142748, exploited) and the
         related IIS updates (CVE-2026-105519, CVE-2026-145705),
+      * marks findings whose CVE is in CISA's list of known exploited
+        vulnerabilities (KEV) as Critical,
       * lists applications that winget can upgrade (when winget is present),
       * lists the machine's certificates (Personal, Web Hosting and Remote
         Desktop stores) and flags expired and soon-expiring ones.
@@ -46,8 +49,10 @@
         (the report shows only the first characters),
       * agents set to run commands without asking (Claude Code
         bypassPermissions, Codex approval_policy "never", ...),
-      * known vulnerabilities of the installed versions, from OSV.dev,
-      * MCP servers that start an unpinned package or use plain HTTP,
+      * known vulnerabilities of the installed versions and of pinned MCP
+        server packages, from OSV.dev,
+      * MCP servers that start an unpinned package, use an unencrypted
+        connection, run a risky command or can read a whole drive or profile,
       * AI agents your policy doesn't allow (ai_allowed, ai_blocked),
       * every AI agent and MCP server found, as Info (an inventory).
 
@@ -62,9 +67,13 @@
     deleted after keep_reports_days (90). Both log to C:\vulnagent-local\scan.log.
 
     The only network access is to Windows Update or WSUS, endoflife.date,
-    winget's sources and OSV.dev (package names and versions only). Needs only
-    Windows PowerShell 5.1 (built into Windows Server 2016 and later; install
-    WMF 5.1 on 2012 R2).
+    winget's sources, OSV.dev (package names and versions only), the CISA KEV
+    list (cisa.gov, or its copy on GitHub) and your webhook, if you set one.
+    Needs only Windows PowerShell 5.1 (built into Windows Server 2016 and
+    later; install WMF 5.1 on 2012 and 2012 R2).
+
+    New findings are also written to the Application event log (source
+    vulnagent-local, IDs 4101 for the scan and 4102 for the AI agent scan).
 
     Exit codes: 0 done, 2 part of a scan failed (a report may be incomplete
     or missing), 3 failed (no report written).
@@ -103,7 +112,8 @@ $VERSION = '1.3.0'
 $SCAN_TYPE = 'Generic Findings Import'
 $EOL_API = 'https://endoflife.date/api/'
 $OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
-$CISA_KEV_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'
+$CISA_KEV_URLS = @('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json',
+                   'https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json')   # CISA's own copy
 $DataDir = Join-Path "$env:SystemDrive\" 'vulnagent-local'   # C:\vulnagent-local
 if (-not $ConfigPath) { $ConfigPath = Join-Path $DataDir 'config.json' }
 $LogFile = Join-Path $DataDir 'scan.log'
@@ -512,6 +522,7 @@ function Initialize-DataDir {
     New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'reports\history') | Out-Null
 }
 
+$script:ConfigError = $null
 function Read-Config([string]$Path) {
     $cfg = [ordered]@{}
     foreach ($k in $DefaultConfig.Keys) { $cfg[$k] = $DefaultConfig[$k] }
@@ -525,11 +536,30 @@ function Read-Config([string]$Path) {
                 }
             }
         } catch {
-            Write-Log "WARN config $Path is invalid JSON ($($_.Exception.Message)); using defaults"
+            $script:ConfigError = "$Path is not valid JSON: $($_.Exception.Message)"
+            Write-Log "WARN $script:ConfigError; using the defaults"
         }
     }
     $cfg
 }
+
+# TLS 1.2, plus 1.3 where Windows supports it (Windows 11, Server 2022): older versions list 1.3 but can't use it
+function Enable-ModernTls {
+    $p = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+    if ([Environment]::OSVersion.Version.Build -ge 20348) {
+        try { [Net.ServicePointManager]::SecurityProtocol = $p -bor 12288; return } catch { }   # .NET before 4.8
+    }
+    [Net.ServicePointManager]::SecurityProtocol = $p
+}
+
+# The URL of a Slack, Teams or Discord webhook is a password: anyone who has it can post. Log only the server.
+function Format-WebhookUrl([string]$Url) {
+    if ($Url -match '^(https?://[^/?#@]+)([/?#]|$)') { return $Matches[1] + '/...' }
+    '(webhook)'
+}
+
+# the alerts list the machine's weaknesses, so they are only sent encrypted
+function Test-WebhookUrl([string]$Url) { $Url -match '^https://[^/\s]+' }
 
 function Write-AppEvent([string]$Source, [int]$EventId, [string]$EntryType, [string]$Message) {
     if (-not [Diagnostics.EventLog]::SourceExists($Source)) {
@@ -540,58 +570,66 @@ function Write-AppEvent([string]$Source, [int]$EventId, [string]$EntryType, [str
     [Diagnostics.EventLog]::WriteEntry($Source, $clipped, $type, $EventId)
 }
 
+# CVE -> entry of the CISA list; throws when the text is something else, such as a proxy's block page
+function ConvertFrom-KevJson([string]$Raw) {
+    $j = $null
+    if ($PSVersionTable.PSVersion.Major -le 5) {
+        try {
+            # ConvertFrom-Json in 5.1 stops at 2 MB, and the list is about that size
+            Add-Type -AssemblyName System.Web.Extensions -ErrorAction Stop
+            $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+            $ser.MaxJsonLength = [int]::MaxValue
+            $j = $ser.DeserializeObject($Raw)
+        } catch {
+            $j = ConvertFrom-Json $Raw
+        }
+    } else {
+        $j = ConvertFrom-Json $Raw
+    }
+    $list = if ($j -is [Collections.IDictionary]) { @($j['vulnerabilities']) } else { @($j.vulnerabilities) }
+    $map = @{}
+    foreach ($v in $list) {
+        $cid = if ($v -is [Collections.IDictionary]) { $v['cveID'] } elseif ($v) { $v.cveID } else { $null }
+        if ($cid) { $map["$cid".ToUpper()] = $v }
+    }
+    if (-not $map.Count) { throw 'the answer is not the CISA KEV list' }
+    $map
+}
+
 $script:CisaKevMap = $null
 function Get-CisaKevCatalog {
     if ($null -ne $script:CisaKevMap) { return $script:CisaKevMap }
     $dir = Join-Path $DataDir 'cache'
     $file = Join-Path $dir 'cisa-kev.json'
-    $raw = $null
-    if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).LastWriteTime -gt (Get-Date).AddHours(-24)) {
-        try { $raw = [IO.File]::ReadAllText($file) } catch { }
+    $age = if (Test-Path -LiteralPath $file) { (Get-Date) - (Get-Item -LiteralPath $file).LastWriteTime } else { $null }
+    if ($age -and $age.TotalHours -lt 24) {
+        try { $script:CisaKevMap = ConvertFrom-KevJson ([IO.File]::ReadAllText($file)); return $script:CisaKevMap } catch { }
     }
-    if (-not $raw) {
+    $why = @()
+    foreach ($u in $CISA_KEV_URLS) {
         try {
-            $r = Invoke-WebRequest -Uri $CISA_KEV_URL -UseBasicParsing -TimeoutSec 30 -UserAgent "vulnagent-local-scan/$VERSION"
+            $r = Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec 30 -UserAgent "vulnagent-local-scan/$VERSION"
             $raw = $r.Content
             if ($raw -is [byte[]]) { $raw = [Text.Encoding]::UTF8.GetString($raw) }
+            $script:CisaKevMap = ConvertFrom-KevJson $raw   # before saving it: a bad answer must not replace a good copy
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             Write-TextFile $file $raw
+            return $script:CisaKevMap
         } catch {
-            if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).LastWriteTime -gt (Get-Date).AddDays(-30)) {
-                Write-Log "CISA KEV feed unreachable ($($_.Exception.Message)): using cached KEV catalog"
-                $raw = [IO.File]::ReadAllText($file)
-            } else {
-                Write-Log "WARN CISA KEV feed unavailable: $($_.Exception.Message)"
-                $script:CisaKevMap = @{}
-                return $script:CisaKevMap
-            }
+            if ($script:CisaKevMap) { return $script:CisaKevMap }   # only saving the copy failed
+            $why += "$(([uri]$u).Host): $($_.Exception.Message)"
         }
     }
-    $map = @{}
-    try {
-        $j = $null
-        if ($PSVersionTable.PSVersion.Major -le 5) {
-            try {
-                Add-Type -AssemblyName System.Web.Extensions -ErrorAction Stop
-                $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
-                $ser.MaxJsonLength = [int]::MaxValue
-                $j = $ser.DeserializeObject($raw)
-            } catch {
-                $j = ConvertFrom-Json $raw
-            }
-        } else {
-            $j = ConvertFrom-Json $raw
-        }
-        $vulnsList = if ($j -is [Collections.IDictionary]) { @($j['vulnerabilities']) } else { @($j.vulnerabilities) }
-        foreach ($v in $vulnsList) {
-            $cid = if ($v -is [Collections.IDictionary]) { $v['cveID'] } elseif ($v) { $v.cveID } else { $null }
-            if ($cid) { $map["$cid".ToUpper()] = $v }
-        }
-    } catch {
-        Write-Log "WARN CISA KEV catalog parse error: $($_.Exception.Message)"
+    if ($age -and $age.TotalDays -lt 30) {
+        try {
+            $script:CisaKevMap = ConvertFrom-KevJson ([IO.File]::ReadAllText($file))
+            Write-Log "CISA KEV list not reachable ($($why -join '; ')): using the copy from $([int]$age.TotalDays) day(s) ago"
+            return $script:CisaKevMap
+        } catch { $why += "saved copy: $($_.Exception.Message)" }
     }
-    $script:CisaKevMap = $map
-    $map
+    Write-Log "WARN CISA KEV list not available, so exploited vulnerabilities are not marked: $($why -join '; ')"
+    $script:CisaKevMap = @{}
+    $script:CisaKevMap
 }
 
 function Add-CisaKevEnrichment($Findings, $KevMap) {
@@ -1768,7 +1806,7 @@ function Compare-Findings([string]$PreviousFile, $Findings, [string]$Skip, [bool
     try { $prev = Get-Content -Path $PreviousFile -Raw | ConvertFrom-Json } catch { return $null }
     $old = @($prev.findings | Where-Object { $_ -and (-not $Skip -or "$($_.unique_id_from_tool)" -notlike $Skip) })
     $cur = @($Findings | Where-Object { -not $Skip -or "$($_.unique_id_from_tool)" -notlike $Skip })
-    $was = @{}; foreach ($f in $old) { $was["$($f.unique_id_from_tool)"] = $true }
+    $was = @{}; foreach ($f in $old) { $was["$($f.unique_id_from_tool)"] = $f }
     $is = @{}; foreach ($f in $cur) { $is["$($f.unique_id_from_tool)"] = $true }
     $newItems = @($cur | Where-Object { -not $was.ContainsKey("$($_.unique_id_from_tool)") } | ForEach-Object {
         $cves = @($_.vulnerability_ids | Where-Object { "$_" -match '^CVE-\d{4}-\d+$' })
@@ -1792,19 +1830,35 @@ function Compare-Findings([string]$PreviousFile, $Findings, [string]$Skip, [bool
             cves      = $cves
         }
     })
+    # known before, but CISA added its CVE to the exploited list since the last run: as urgent as a new finding
+    $exploited = @($cur | Where-Object {
+        $p = $was["$($_.unique_id_from_tool)"]
+        $p -and @($_.tags) -contains 'cisa-kev' -and @($p.tags) -notcontains 'cisa-kev'
+    } | ForEach-Object {
+        $cves = @($_.vulnerability_ids | Where-Object { "$_" -match '^CVE-\d{4}-\d+$' })
+        [ordered]@{
+            id        = "$($_.unique_id_from_tool)"
+            severity  = $_.severity
+            title     = $_.title
+            component = $_.component_name
+            cve       = $(if ($cves.Count) { $cves[0] } else { $null })
+            cves      = $cves
+        }
+    })
     $unchangedCount = @($cur | Where-Object { $was.ContainsKey("$($_.unique_id_from_tool)") }).Count
     [ordered]@{
         previous  = (Get-Item $PreviousFile).LastWriteTime.ToString('s')
         incomplete = $Incomplete
         unchanged = $unchangedCount
         new       = $newItems
+        exploited = $exploited
         fixed     = $fixedItems
     }
 }
 
 function Send-MonitoringAlert([string]$Kind, $Report, $Since, $Cfg, $HostInfo) {
     $minRank = if ($SeverityOrder.Contains("$($Cfg.alert_min_severity)")) { [int]$SeverityOrder["$($Cfg.alert_min_severity)"] } else { 1 }
-    $newAll = if ($Since) { @($Since.new) } else { @() }
+    $newAll = if ($Since) { @($Since.new) + @($Since.exploited) } else { @() }
     $newAlertable = @($newAll | Where-Object {
         $r = if ($SeverityOrder.Contains("$($_.severity)")) { [int]$SeverityOrder["$($_.severity)"] } else { 4 }
         $r -le $minRank
@@ -1815,7 +1869,7 @@ function Send-MonitoringAlert([string]$Kind, $Report, $Since, $Cfg, $HostInfo) {
         try {
             $eventId = if ($Kind -eq 'ai') { 4102 } else { 4101 }
             $entryType = if (@($newAlertable | Where-Object { $_.severity -in @('Critical', 'High') }).Count -gt 0) { 'Warning' } else { 'Information' }
-            $lines = @("vulnagent-local ($Kind) detected $($newAlertable.Count) new finding(s) >= $($Cfg.alert_min_severity) on $($HostInfo.host):")
+            $lines = @("vulnagent-local ($Kind) detected $($newAlertable.Count) new or newly exploited finding(s) >= $($Cfg.alert_min_severity) on $($HostInfo.host):")
             foreach ($n in ($newAlertable | Select-Object -First 25)) {
                 $cveTag = if ($n.cve) { " ($($n.cve))" } else { '' }
                 $lines += "  [$($n.severity)] $($n.title)$cveTag"
@@ -1834,16 +1888,18 @@ function Send-MonitoringAlert([string]$Kind, $Report, $Since, $Cfg, $HostInfo) {
     $url = if ($WebhookUrl) { $WebhookUrl } else { "$($Cfg.alert_webhook_url)".Trim() }
     if (-not $url) { return }
     if ($Cfg.alert_on_new_only -and $newAlertable.Count -eq 0) { return }
+    $shownUrl = Format-WebhookUrl $url
+    if (-not (Test-WebhookUrl $url)) { Write-Log "WARN alert not sent: the webhook address must start with https:// ($shownUrl)"; return }
     try {
         $fmt = "$($Cfg.alert_webhook_format)".ToLower()
         $payload = if ($fmt -eq 'slack' -or $fmt -eq 'teams' -or $fmt -eq 'discord') {
             $kevNote = if ($Report.summary -and [int]$Report.summary.kev_findings -gt 0) { " | CISA KEV: $($Report.summary.kev_findings)" } else { '' }
-            $txt = "vulnagent-local ($Kind) on $($HostInfo.host): $($newAlertable.Count) new finding(s) >= $($Cfg.alert_min_severity)$kevNote"
+            $txt = "vulnagent-local ($Kind) on $($HostInfo.host): $($newAlertable.Count) new or newly exploited finding(s) >= $($Cfg.alert_min_severity)$kevNote"
             if ($newAlertable.Count -gt 0) {
                 $txt += "`n" + ((@($newAlertable | Select-Object -First 10 | ForEach-Object { "- [$($_.severity)] $($_.title)" })) -join "`n")
             }
             if ($Report.reboot_pending) { $txt += "`nRestart pending to activate installed Windows updates." }
-            if ($fmt -eq 'discord') { [ordered]@{ content = $txt } } else { [ordered]@{ text = $txt } }
+            if ($fmt -eq 'discord') { [ordered]@{ content = (Get-Clip $txt 2000) } } else { [ordered]@{ text = $txt } }   # Discord refuses more than 2000 characters
         } else {
             [ordered]@{
                 schema_version = '1.1'
@@ -1880,16 +1936,16 @@ function Send-MonitoringAlert([string]$Kind, $Report, $Since, $Cfg, $HostInfo) {
                 Start-Sleep -Seconds 3
             }
         }
-        if ($sent) { Write-Log "alert: sent webhook notification ($fmt, $($newAlertable.Count) new finding(s)) to $url" }
+        if ($sent) { Write-Log "alert: sent webhook notification ($fmt, $($newAlertable.Count) new finding(s)) to $shownUrl" }
     } catch {
-        Write-Log "WARN webhook alert failed ($url): $($_.Exception.Message)"
+        Write-Log "WARN webhook alert failed ($shownUrl): $($_.Exception.Message)"
     }
 }
 
 function ConvertTo-ChangesHtml($Since) {
     if (-not $Since) { return '<div class="since">First report on this machine: the next one shows what changed since this run.</div>' }
     $gone = if ($Since.incomplete) { 'Gone, but part of this run failed, so some may not be fixed' } else { 'Fixed' }
-    $parts = foreach ($p in @(@('New', $Since.new), @($gone, $Since.fixed))) {
+    $parts = foreach ($p in @(@('New', $Since.new), @('Known before, now on the CISA exploited list', $Since.exploited), @($gone, $Since.fixed))) {
         if (@($p[1]).Count) {
             '<details><summary>' + $p[0] + ' (' + @($p[1]).Count + ')</summary><ul>' +
                 ((@($p[1]) | ForEach-Object { '<li><span class="sev s-' + "$($_.severity)".ToLower() + '">' + (Format-Html $_.severity) + '</span> ' + (Format-Html $_.title) + '</li>' }) -join '') +
@@ -2584,7 +2640,10 @@ function Get-McpPackage([string]$Command, $McpArgs) {
                 for ($i = 1; $i -lt $a.Count; $i++) {
                     $x = $a[$i]
                     if ($skipNext) { $skipNext = $false; continue }
-                    if ($x -in '-e', '--env', '-v', '--volume', '-p', '--publish', '--name', '--network', '-w', '--workdir', '--mount', '--entrypoint', '-u', '--user') { $skipNext = $true; continue }
+                    if ($x -cin '-e', '--env', '--env-file', '-v', '--volume', '--volumes-from', '-p', '--publish', '--name', '--network', '--net', '-w', '--workdir',
+                              '--mount', '--tmpfs', '--entrypoint', '-u', '--user', '-h', '--hostname', '--add-host', '--dns', '-l', '--label', '-m', '--memory',
+                              '-c', '--cpu-shares', '--cpus', '--gpus', '--device', '--cap-add', '--cap-drop', '--security-opt', '--pull', '--platform', '--restart',
+                              '--runtime', '--ipc', '--pid', '--shm-size', '--ulimit', '--log-driver', '--log-opt', '--stop-timeout') { $skipNext = $true; continue }
                     if ($x.StartsWith('-')) { continue }
                     $img = $x; break
                 }
@@ -2639,7 +2698,8 @@ function Test-McpBroadScope([string]$Command, $McpArgs) {
     $full = (@($Command) + @($McpArgs | ForEach-Object { "$_" })) -join ' '
     if ($full -notmatch '(?i)(filesystem|file[-_]?server|fs[-_]?mcp|desktop-commander)') { return '' }
     foreach ($a in @($McpArgs | ForEach-Object { "$_".Trim().Trim('"', "'") })) {
-        if ($a -match '^(?:[A-Za-z]:[\\/]?|[\\/]|%USERPROFILE%|%SYSTEMDRIVE%|[A-Za-z]:[\\/]Windows[\\/]?|[A-Za-z]:[\\/]Users[\\/]?)$') {
+        # a drive, the Windows folder, all profiles or one whole profile (C:\Users\name, %USERPROFILE%, ~, ...)
+        if ($a -match '^(?:[A-Za-z]:|%SYSTEMDRIVE%|%USERPROFILE%|%HOMEDRIVE%%HOMEPATH%|\$\{?(?:env:)?(?:HOME|USERPROFILE)\}?|~|[A-Za-z]:[\\/]+Windows|[A-Za-z]:[\\/]+Users(?:[\\/]+[^\\/]+)?)?[\\/]*$' -and $a) {
             return $a
         }
     }
@@ -2911,8 +2971,9 @@ function Get-OsvCached([string]$Ecosystem, [string]$Pkg, [string]$Version, $Cach
     } catch {
         $status = $null
         try { $status = [int]$_.Exception.Response.StatusCode } catch { }
-        if ($status -ge 400 -and $status -lt 500) {
-            # bad package/version format: do not abort remaining OSV checks
+        if ($status -in 400, 404, 422) {
+            # OSV.dev doesn't know this name or version format: go on with the others. Other codes, such as 403 from
+            # a proxy or 429 (too many requests), mean the check did not run, so they are errors like no connection.
             Write-Log "  OSV.dev skipped $Pkg $Version ($Ecosystem): HTTP $status"
             return @()
         }
@@ -3289,7 +3350,9 @@ function Invoke-VulnScan($cfg, $hi) {
         # 2. automatic download & install with NO restart (when enabled in config or with -InstallUpdates)
         $patch = $null
         $patchMode = "$($cfg.install_updates)".ToLower()
-        if ($wuSearchOk -and (-not $NoPatch -or $InstallUpdates) -and ($patchMode -eq 'security' -or $patchMode -eq 'all')) {
+        if ($script:ConfigError -and $InstallUpdates) {
+            $errs.Add("patch: updates not installed, because exclude_kb can't be read ($script:ConfigError)")
+        } elseif ($wuSearchOk -and (-not $NoPatch -or $InstallUpdates) -and ($patchMode -eq 'security' -or $patchMode -eq 'all')) {
             try {
                 $patch = Install-WindowsUpdates $cfg $updates
                 if ($patch -and @($patch.installed).Count -gt 0) {
@@ -3594,11 +3657,7 @@ function Invoke-AiScan($cfg, $hi) {
 function Invoke-Main {
     try {
         Initialize-DataDir
-        try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 12288 -bor 3072  # TLS 1.3 + 1.2
-        } catch {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072  # TLS 1.2
-        }
+        Enable-ModernTls
         $cfg = Read-Config $ConfigPath
         $hi = Get-HostInfo
     } catch {

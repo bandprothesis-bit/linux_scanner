@@ -13,9 +13,10 @@
       * registers daily scheduled task(s) as SYSTEM under \vulnagent-local\:
           - Default (Unified Monitor):
               * \vulnagent-local\vulnagent-local-daily: runs daily at -At
-                (+ random delay, default 15 min) with automatic retry on failure
-                (2 retries, 15 min apart), network check, below-normal priority,
-                hidden window, and 3h execution limit.
+                (+ random delay, default 15 min). Runs in the background at
+                below-normal priority, for 3 hours at most, and only when a
+                network is available (-AllowOffline turns that off). Task
+                Scheduler tries again twice, 15 min apart, if it fails.
               * \vulnagent-local\vulnagent-local-catchup (auto-enabled on
                 workstations/laptops or with -CatchUpOnStartup): runs 5 minutes
                 after startup if no successful scan finished in the last 20 hours.
@@ -24,6 +25,11 @@
         -AutoHardenSafe (workload-aware safe hardening), -WebhookUrl,
         -WebhookFormat (json|slack|teams|discord), -AlertMinSeverity,
         -WakeToRun, -ScheduleOnly, -Status, and -Uninstall.
+
+    Running it again updates the scripts and keeps config.json. The task is
+    created again from the options of this run, so give -At, -AutoHardenSafe,
+    -NoHardening, -WakeToRun and the like again each time (also with
+    -ScheduleOnly).
 
 .EXAMPLE
     .\install-local.ps1
@@ -137,11 +143,11 @@ if ($Uninstall) {
 if ($PSVersionTable.PSVersion.Major -lt 5) {
     Write-Warning 'PowerShell 5.1 is recommended: install WMF 5.1 on Windows Server 2012 R2.'
 }
-try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 12288 -bor 3072
-} catch {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072   # TLS 1.2
+if ($WebhookUrl -and $WebhookUrl -notmatch '^https://[^/\s]+') {
+    throw '-WebhookUrl must start with https://, because the alerts list the weaknesses of this machine.'
 }
+if ($UnifiedMonitor -and $LegacySplitTasks) { throw 'Use either -UnifiedMonitor (the default) or -LegacySplitTasks, not both.' }
 
 $useUnified = (-not $LegacySplitTasks)
 $parsedAt = $null
@@ -188,8 +194,10 @@ if (-not $ScheduleOnly) {
     if (-not $NoHardening) { [void](Install-Script 'vulnagent-local-harden.ps1' $Harden 'vulnagent-local hardening for Windows') }
     $hasMonitor = Install-Script 'vulnagent-local-monitor.ps1' $Monitor 'vulnagent-local unified monitor for Windows' -Optional:(-not $useUnified)
     Remove-Item $OldAiScan -Force -ErrorAction SilentlyContinue
-} elseif (-not (Test-Path -LiteralPath $Agent)) {
-    throw "Scripts are not installed in $BinDir yet; run without -ScheduleOnly first."
+} else {
+    $need = @($Agent) + @(if ($useUnified) { $Monitor }) + @(if (-not $NoHardening) { $Harden })
+    $missing = @($need | Where-Object { -not (Test-Path -LiteralPath $_) })
+    if ($missing) { throw "Not installed yet: $($missing -join ', '). Run this once without -ScheduleOnly." }
 }
 
 # 2. config and secured data folder C:\vulnagent-local
@@ -275,12 +283,11 @@ function New-TaskSettings([int]$HoursLimit) {
         RestartCount               = 2
         RestartInterval            = (New-TimeSpan -Minutes 15)
         Compatibility              = 'Win8'
+        Priority                   = 7   # below normal, also for the disk; 4 to 6 are normal
     }
     if (-not $AllowOffline) { $params.RunOnlyIfNetworkAvailable = $true }
     if ($WakeToRun) { $params.WakeToRun = $true }
-    $s = New-ScheduledTaskSettingsSet @params
-    try { $s.Priority = 6 } catch { }   # below-normal priority to avoid interactive/workload impact
-    $s
+    New-ScheduledTaskSettingsSet @params
 }
 
 if ($useUnified -and $hasMonitor) {
