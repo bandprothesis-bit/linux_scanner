@@ -94,13 +94,16 @@ param(
     [string]$Html,
     [switch]$NoPatch,
     [ValidateSet('none', 'security', 'all')][string]$InstallUpdates,
+    [switch]$NoRestart,
+    [string]$WebhookUrl,
     [ValidateSet('scan', 'ai')][string]$Only
 )
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.1.0'
+$VERSION = '1.3.0'
 $SCAN_TYPE = 'Generic Findings Import'
 $EOL_API = 'https://endoflife.date/api/'
 $OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
+$CISA_KEV_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'
 $DataDir = Join-Path "$env:SystemDrive\" 'vulnagent-local'   # C:\vulnagent-local
 if (-not $ConfigPath) { $ConfigPath = Join-Path $DataDir 'config.json' }
 $LogFile = Join-Path $DataDir 'scan.log'
@@ -112,14 +115,23 @@ $DefaultConfig = [ordered]@{
     include_outlook              = $true              # check classic Outlook for missing Office security releases
     include_iis                  = $true              # check IIS/ASP.NET for the December 2026 .NET Framework RCE (NemesIIS, CVE-2026-142748)
     include_winget               = $true
+    include_cisa_kev             = $true              # cross-reference CVEs against CISA Known Exploited Vulnerabilities (cached 24h)
     eol_warning_days             = 90
     include_certificates         = $true
     include_valid_certificates   = $true              # also list valid certificates, as Info (inventory)
     certificate_stores           = @('My', 'WebHosting', 'Remote Desktop')  # under Cert:\LocalMachine
     cert_warning_days            = 30
     install_updates              = 'none'             # none | security | all
+    exclude_kb                   = @()                # KB IDs to skip during auto-install (e.g. 'KB5034441')
+    max_updates_per_run          = 0                  # 0 = no limit
     winget_upgrade               = $false
-    reboot_after_updates         = $false
+    reboot_after_updates         = $false             # kept false by default; -NoRestart always overrides
+    event_log_alerts             = $true              # write Windows Application Event Log entries on new findings
+    alert_webhook_url            = ''                 # optional HTTPS URL to POST JSON alerts when new findings appear
+    alert_webhook_headers        = @{}                # optional extra HTTP headers (e.g. X-Api-Key)
+    alert_webhook_format         = 'json'             # json | slack | teams | discord
+    alert_min_severity           = 'High'             # Critical | High | Medium | Low | Info
+    alert_on_new_only            = $true              # only fire webhook when NEW findings are detected
     include_ai_agents            = $true              # also run the AI agent scan
     ai_inventory                 = $true              # list every AI agent and MCP server found, as Info
     ai_osv                       = $true              # look up known vulnerabilities on OSV.dev
@@ -279,10 +291,12 @@ $AiCatalog = @(
     @{ name = 'OpenHands'; kind = 'cli'; vendor = 'All Hands AI'; py = @('openhands-ai') }
     @{ name = 'Goose'; kind = 'cli'; vendor = 'Block'; app = @('L:Programs\Goose\Goose.exe', 'H:.local\bin\goose.exe') }
     # AI code editors
+    @{ name = 'Antigravity'; kind = 'ide'; vendor = 'Google'; app = @('L:Programs\Antigravity\Antigravity.exe', 'P:Antigravity\Antigravity.exe'); uninstall = '^Antigravity( \(User\))?$' }
     @{ name = 'Cursor'; kind = 'ide'; vendor = 'Anysphere'; app = @('L:Programs\cursor\Cursor.exe', 'P:cursor\Cursor.exe'); uninstall = '^Cursor( \(User\))?$' }
     @{ name = 'Windsurf'; kind = 'ide'; vendor = 'Windsurf'; app = @('L:Programs\Windsurf\Windsurf.exe', 'P:Windsurf\Windsurf.exe'); ext = @('codeium.codeium', 'codeium.windsurf') }
     @{ name = 'Kiro'; kind = 'ide'; vendor = 'Amazon'; app = @('L:Programs\Kiro\Kiro.exe', 'P:Kiro\Kiro.exe') }
     @{ name = 'Trae'; kind = 'ide'; vendor = 'ByteDance'; app = @('L:Programs\Trae\Trae.exe') }
+    @{ name = 'Zed'; kind = 'ide'; vendor = 'Zed Industries'; app = @('L:Programs\Zed\Zed.exe', 'P:Zed\Zed.exe') }
     # agent extensions for VS Code and its forks
     @{ name = 'GitHub Copilot'; kind = 'ext'; vendor = 'GitHub'; ext = @('github.copilot', 'github.copilot-chat') }
     @{ name = 'Roo Code'; kind = 'ext'; vendor = 'Roo Code'; ext = @('rooveterinaryinc.roo-cline') }
@@ -313,7 +327,11 @@ $AiCatalog = @(
     @{ name = 'vLLM'; kind = 'server'; vendor = 'vLLM'; py = @('vllm'); cmd = '(?i)\bvllm\b' }
     @{ name = 'LiteLLM'; kind = 'server'; vendor = 'BerriAI'; py = @('litellm'); cmd = '(?i)\blitellm\b'; port = @(4000) }
     @{ name = 'llama-cpp-python'; kind = 'server'; vendor = 'llama-cpp-python'; py = @('llama-cpp-python'); cmd = '(?i)llama_cpp\.server' }
-    # agent frameworks (Python)
+    @{ name = 'MCP Inspector'; kind = 'server'; vendor = 'Anthropic / MCP'; npm = @('@modelcontextprotocol/inspector'); cmd = '(?i)(@modelcontextprotocol[/\\]inspector|mcp-inspector)'; port = @(6274, 6277) }
+    @{ name = 'MCP Remote / Proxy'; kind = 'server'; vendor = 'MCP'; npm = @('mcp-remote', 'supergateway'); py = @('mcp-proxy'); cmd = '(?i)\b(mcp-remote|mcp-proxy|supergateway)\b' }
+    # agent & MCP frameworks (Python / Node.js)
+    @{ name = 'MCP SDK (Python)'; kind = 'framework'; vendor = 'MCP'; py = @('mcp', 'fastmcp') }
+    @{ name = 'MCP SDK (Node.js)'; kind = 'framework'; vendor = 'MCP'; npm = @('@modelcontextprotocol/sdk') }
     @{ name = 'LangChain'; kind = 'framework'; vendor = 'LangChain'; py = @('langchain', 'langchain-core', 'langchain-community', 'langchain-experimental') }
     @{ name = 'LangGraph'; kind = 'framework'; vendor = 'LangChain'; py = @('langgraph') }
     @{ name = 'CrewAI'; kind = 'framework'; vendor = 'CrewAI'; py = @('crewai') }
@@ -322,6 +340,10 @@ $AiCatalog = @(
     @{ name = 'Semantic Kernel'; kind = 'framework'; vendor = 'Microsoft'; py = @('semantic-kernel') }
     @{ name = 'smolagents'; kind = 'framework'; vendor = 'Hugging Face'; py = @('smolagents') }
     @{ name = 'OpenAI Agents SDK'; kind = 'framework'; vendor = 'OpenAI'; py = @('openai-agents') }
+    @{ name = 'Anthropic Agent SDK'; kind = 'framework'; vendor = 'Anthropic'; py = @('claude-agent-sdk'); npm = @('@anthropic-ai/claude-agent-sdk') }
+    @{ name = 'Google ADK'; kind = 'framework'; vendor = 'Google'; py = @('google-adk') }
+    @{ name = 'PydanticAI'; kind = 'framework'; vendor = 'Pydantic'; py = @('pydantic-ai', 'pydantic-ai-slim') }
+    @{ name = 'Strands Agents'; kind = 'framework'; vendor = 'AWS'; py = @('strands-agents') }
     @{ name = 'Browser Use'; kind = 'framework'; vendor = 'Browser Use'; py = @('browser-use') }
     @{ name = 'Letta'; kind = 'framework'; vendor = 'Letta'; py = @('letta') }
 )
@@ -331,6 +353,7 @@ $Editors = @(
     @{ name = 'VS Code'; ext = '.vscode\extensions'; data = 'Code' }
     @{ name = 'VS Code Insiders'; ext = '.vscode-insiders\extensions'; data = 'Code - Insiders' }
     @{ name = 'VSCodium'; ext = '.vscode-oss\extensions'; data = 'VSCodium' }
+    @{ name = 'Antigravity'; ext = '.antigravity\extensions'; data = 'Antigravity' }
     @{ name = 'Cursor'; ext = '.cursor\extensions'; data = 'Cursor' }
     @{ name = 'Windsurf'; ext = '.windsurf\extensions'; data = 'Windsurf' }
     @{ name = 'Kiro'; ext = '.kiro\extensions'; data = 'Kiro' }
@@ -353,16 +376,25 @@ $PythonDirs = @(
 # "mcp" only the MCP servers (for files with other content, such as chat history).
 $AgentConfigs = @(
     @{ client = 'Claude Code'; file = 'H:.claude.json'; mcp = @('mcpServers', 'projects.*.mcpServers'); scope = 'mcp' }
+    @{ client = 'Claude Code'; file = 'H:.claude\mcp.json'; mcp = @('mcpServers'); scope = 'all' }
     @{ client = 'Claude Code'; file = 'H:.claude\settings.json'; scope = 'all' }
+    @{ client = 'Claude Code'; file = 'H:.claude\settings.local.json'; scope = 'all' }
     @{ client = 'Claude desktop app'; file = 'R:Claude\claude_desktop_config.json'; mcp = @('mcpServers'); scope = 'all' }
+    @{ client = 'Antigravity'; file = 'H:.gemini\antigravity\mcp_config.json'; mcp = @('mcpServers'); scope = 'all' }
     @{ client = 'Cursor'; file = 'H:.cursor\mcp.json'; mcp = @('mcpServers'); scope = 'all' }
     @{ client = 'Windsurf'; file = 'H:.codeium\windsurf\mcp_config.json'; mcp = @('mcpServers'); scope = 'all' }
+    @{ client = 'Kiro'; file = 'H:.kiro\settings\mcp.json'; mcp = @('mcpServers'); scope = 'all' }
+    @{ client = 'Amazon Q'; file = 'H:.aws\amazonq\mcp.json'; mcp = @('mcpServers'); scope = 'all' }
+    @{ client = 'LM Studio'; file = 'H:.lmstudio\mcp.json'; mcp = @('mcpServers'); scope = 'all' }
     @{ client = 'Gemini CLI'; file = 'H:.gemini\settings.json'; mcp = @('mcpServers'); scope = 'all' }
     @{ client = 'GitHub Copilot CLI'; file = 'H:.copilot\mcp-config.json'; mcp = @('mcpServers'); scope = 'all' }
     @{ client = 'OpenCode'; file = 'H:.config\opencode\opencode.json'; mcp = @('mcp'); scope = 'all' }
+    @{ client = 'Zed'; file = 'R:Zed\settings.json'; mcp = @('context_servers'); scope = 'mcp'; jsonc = $true }
     @{ client = 'Continue'; file = 'H:.continue\config.json'; scope = 'all' }
     @{ client = 'Codex CLI'; file = 'H:.codex\config.toml'; format = 'toml'; scope = 'all' }
     @{ client = 'Continue'; file = 'H:.continue\config.yaml'; format = 'text'; scope = 'all' }
+    @{ client = 'Goose'; file = 'R:Block\goose\config\config.yaml'; format = 'text'; scope = 'all' }
+    @{ client = 'Goose'; file = 'H:.config\goose\config.yaml'; format = 'text'; scope = 'all' }
     @{ client = 'Aider'; file = 'H:.aider.conf.yml'; format = 'text'; scope = 'all' }
 )
 foreach ($e in $Editors) {
@@ -377,14 +409,23 @@ foreach ($e in $Editors) {
 # Secrets in plain text: known token formats (High) and values of keys named like a secret (Medium)
 $SecretPatterns = @(
     @{ kind = 'Anthropic API key'; re = '(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}' }
+    @{ kind = 'OpenRouter API key'; re = '(?<![A-Za-z0-9])sk-or-v1-[A-Za-z0-9]{32,}' }
     @{ kind = 'OpenAI API key'; re = '(?<![A-Za-z0-9])sk-(proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}' }
+    @{ kind = 'xAI API key'; re = '(?<![A-Za-z0-9])xai-[A-Za-z0-9_-]{24,}' }
+    @{ kind = 'Groq API key'; re = '\bgsk_[A-Za-z0-9]{30,}' }
+    @{ kind = 'Perplexity API key'; re = '\bpplx-[A-Za-z0-9]{30,}' }
     @{ kind = 'GitHub token'; re = '\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}' }
     @{ kind = 'GitLab token'; re = 'glpat-[A-Za-z0-9_-]{20,}' }
     @{ kind = 'Slack token'; re = 'xox[abposr]-[A-Za-z0-9-]{10,}' }
     @{ kind = 'AWS access key'; re = '\b(AKIA|ASIA)[0-9A-Z]{16}\b' }
     @{ kind = 'Google API key'; re = 'AIza[0-9A-Za-z_-]{35}' }
     @{ kind = 'Hugging Face token'; re = '\bhf_[A-Za-z0-9]{30,}' }
+    @{ kind = 'Notion token'; re = '\b(ntn_[A-Za-z0-9]{30,}|secret_[A-Za-z0-9]{32,})' }
+    @{ kind = 'Linear API key'; re = '\blin_api_[A-Za-z0-9]{30,}' }
+    @{ kind = 'Tavily API key'; re = '\btvly-(dev-|prod-)?[A-Za-z0-9_-]{20,}' }
+    @{ kind = 'Supabase token'; re = '\bsbp_[A-Za-z0-9]{30,}' }
     @{ kind = 'Stripe key'; re = '\b(sk|rk)_live_[A-Za-z0-9]{20,}' }
+    @{ kind = 'Databricks token'; re = '\bdapi[a-f0-9]{32}\b' }
     @{ kind = 'Bearer token'; re = '(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{20,}' }
     @{ kind = 'Private key'; re = '-----BEGIN [A-Z ]*PRIVATE KEY-----' }
 )
@@ -407,7 +448,28 @@ function Write-Log([string]$Message) {
 }
 
 function Write-TextFile([string]$Path, [string]$Text) {
-    [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
+    $enc = New-Object Text.UTF8Encoding $false
+    $dir = Split-Path -Path $Path -Parent
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $tmp = '{0}.{1}.{2}.tmp' -f $Path, $PID, ([Guid]::NewGuid().ToString('N').Substring(0, 8))
+    try {
+        [IO.File]::WriteAllText($tmp, $Text, $enc)
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+                if (Test-Path -LiteralPath $Path) {
+                    [IO.File]::Replace($tmp, $Path, [NullString]::Value)
+                } else {
+                    [IO.File]::Move($tmp, $Path)
+                }
+                return
+            } catch {
+                if ($attempt -eq 5) { throw }
+                Start-Sleep -Milliseconds (150 * $attempt)
+            }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 function Write-JsonFile([string]$Path, $Object) {
@@ -453,13 +515,121 @@ function Initialize-DataDir {
 function Read-Config([string]$Path) {
     $cfg = [ordered]@{}
     foreach ($k in $DefaultConfig.Keys) { $cfg[$k] = $DefaultConfig[$k] }
-    if (Test-Path $Path) {
-        $j = Get-Content -Path $Path -Raw | ConvertFrom-Json
-        foreach ($p in $j.PSObject.Properties) {
-            if (-not $p.Name.StartsWith('_')) { $cfg[$p.Name] = $p.Value }
+    if (Test-Path -LiteralPath $Path) {
+        try {
+            $raw = Get-Content -LiteralPath $Path -Raw
+            if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                $j = $raw | ConvertFrom-Json
+                foreach ($p in $j.PSObject.Properties) {
+                    if (-not $p.Name.StartsWith('_')) { $cfg[$p.Name] = $p.Value }
+                }
+            }
+        } catch {
+            Write-Log "WARN config $Path is invalid JSON ($($_.Exception.Message)); using defaults"
         }
     }
     $cfg
+}
+
+function Write-AppEvent([string]$Source, [int]$EventId, [string]$EntryType, [string]$Message) {
+    if (-not [Diagnostics.EventLog]::SourceExists($Source)) {
+        [Diagnostics.EventLog]::CreateEventSource($Source, 'Application')
+    }
+    $type = [Diagnostics.EventLogEntryType]::$EntryType
+    $clipped = if ($Message.Length -gt 30000) { $Message.Substring(0, 29997) + '...' } else { $Message }
+    [Diagnostics.EventLog]::WriteEntry($Source, $clipped, $type, $EventId)
+}
+
+$script:CisaKevMap = $null
+function Get-CisaKevCatalog {
+    if ($null -ne $script:CisaKevMap) { return $script:CisaKevMap }
+    $dir = Join-Path $DataDir 'cache'
+    $file = Join-Path $dir 'cisa-kev.json'
+    $raw = $null
+    if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).LastWriteTime -gt (Get-Date).AddHours(-24)) {
+        try { $raw = [IO.File]::ReadAllText($file) } catch { }
+    }
+    if (-not $raw) {
+        try {
+            $r = Invoke-WebRequest -Uri $CISA_KEV_URL -UseBasicParsing -TimeoutSec 30 -UserAgent "vulnagent-local-scan/$VERSION"
+            $raw = $r.Content
+            if ($raw -is [byte[]]) { $raw = [Text.Encoding]::UTF8.GetString($raw) }
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Write-TextFile $file $raw
+        } catch {
+            if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).LastWriteTime -gt (Get-Date).AddDays(-30)) {
+                Write-Log "CISA KEV feed unreachable ($($_.Exception.Message)): using cached KEV catalog"
+                $raw = [IO.File]::ReadAllText($file)
+            } else {
+                Write-Log "WARN CISA KEV feed unavailable: $($_.Exception.Message)"
+                $script:CisaKevMap = @{}
+                return $script:CisaKevMap
+            }
+        }
+    }
+    $map = @{}
+    try {
+        $j = $null
+        if ($PSVersionTable.PSVersion.Major -le 5) {
+            try {
+                Add-Type -AssemblyName System.Web.Extensions -ErrorAction Stop
+                $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+                $ser.MaxJsonLength = [int]::MaxValue
+                $j = $ser.DeserializeObject($raw)
+            } catch {
+                $j = ConvertFrom-Json $raw
+            }
+        } else {
+            $j = ConvertFrom-Json $raw
+        }
+        $vulnsList = if ($j -is [Collections.IDictionary]) { @($j['vulnerabilities']) } else { @($j.vulnerabilities) }
+        foreach ($v in $vulnsList) {
+            $cid = if ($v -is [Collections.IDictionary]) { $v['cveID'] } elseif ($v) { $v.cveID } else { $null }
+            if ($cid) { $map["$cid".ToUpper()] = $v }
+        }
+    } catch {
+        Write-Log "WARN CISA KEV catalog parse error: $($_.Exception.Message)"
+    }
+    $script:CisaKevMap = $map
+    $map
+}
+
+function Add-CisaKevEnrichment($Findings, $KevMap) {
+    $hits = 0
+    if (-not $KevMap -or $KevMap.Count -eq 0) { return 0 }
+    foreach ($f in $Findings) {
+        $ids = @($f['vulnerability_ids'] | Where-Object { "$_" -match '^CVE-\d{4}-\d+$' })
+        if (-not $ids.Count) { continue }
+        $matched = @()
+        foreach ($id in $ids) {
+            $k = "$id".ToUpper()
+            if ($KevMap.ContainsKey($k)) { $matched += $KevMap[$k] }
+        }
+        if (-not $matched.Count) { continue }
+        $hits++
+        if ($f['severity'] -ne 'Critical') { $f['severity'] = 'Critical' }
+        $tags = @($f['tags'])
+        if ($tags -notcontains 'cisa-kev') { $tags += 'cisa-kev' }
+        if ($tags -notcontains 'exploited') { $tags += 'exploited' }
+        $f['tags'] = $tags
+        $kevNotes = foreach ($m in ($matched | Select-Object -First 5)) {
+            $isDict = $m -is [Collections.IDictionary]
+            $cid = if ($isDict) { $m['cveID'] } else { $m.cveID }
+            $added = if ($isDict) { $m['dateAdded'] } else { $m.dateAdded }
+            $due = if ($isDict) { $m['dueDate'] } else { $m.dueDate }
+            $rwVal = if ($isDict) { $m['knownRansomwareCampaignUse'] } else { $m.knownRansomwareCampaignUse }
+            $rw = if ("$rwVal" -eq 'Known') { ', used in ransomware campaigns' } else { '' }
+            "$cid (added $added, due $due$rw)"
+        }
+        $line = '**CISA KEV (Actively Exploited):** ' + ($kevNotes -join '; ')
+        if ("$($f['description'])" -notmatch 'CISA KEV \(Actively Exploited\)') {
+            $f['description'] = "$($f['description'])`n$line"
+        }
+        if ("$($f['title'])" -notmatch '(?i)exploited|KEV') {
+            $f['title'] = Get-Clip ("$($f['title']) [CISA KEV]") 500
+        }
+    }
+    $hits
 }
 
 # --------------------------------------------------------------------------
@@ -505,7 +675,10 @@ function Get-InstalledSoftware {
 
 function Test-PendingReboot {
     foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired',
-                   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {
+                   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\PostRebootReporting',
+                   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
+                   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootInProgress',
+                   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\PackagesPending') {
         if (Test-Path $k) { return $true }
     }
     try { return [bool](New-Object -ComObject Microsoft.Update.SystemInfo).RebootRequired } catch { return $false }
@@ -571,41 +744,102 @@ function Get-MissingUpdates($Cfg) {
     }
 }
 
-function Install-WindowsUpdates($Cfg) {
+function Install-WindowsUpdates($Cfg, $PreScannedUpdates = $null) {
     $mode = "$($Cfg.install_updates)".ToLower()
-    $todo = @(Get-MissingUpdates $Cfg | Where-Object {
-        ($mode -eq 'all' -or $_.security) -and $_.classification -ne 'Upgrades'
+    $done = [pscustomobject]@{
+        mode            = $mode
+        installed       = @()
+        installed_kbs   = @()
+        failed          = @()
+        skipped         = @()
+        reboot_required = $false
+        no_restart      = $true
+    }
+    $wuSvc = Get-Service -Name wuauserv -ErrorAction SilentlyContinue
+    if ($wuSvc -and $wuSvc.StartType -eq 'Disabled') {
+        throw 'Windows Update service (wuauserv) is Disabled; enable it before installing updates'
+    }
+    $sourceUpdates = if ($null -ne $PreScannedUpdates) { @($PreScannedUpdates) } else { @(Get-MissingUpdates $Cfg) }
+    $excludeKb = @($Cfg.exclude_kb | Where-Object { $_ } | ForEach-Object { "$_".Trim().ToUpper() })
+    $todo = @($sourceUpdates | Where-Object {
+        ($mode -eq 'all' -or $_.security) -and $_.classification -ne 'Upgrades' -and $_.classification -ne 'Drivers'
     })
-    $done = [pscustomobject]@{ installed = @(); failed = @(); skipped = @(); reboot_required = $false }
     if (-not $todo) { Write-Log 'patch: no updates to install'; return $done }
+    $maxPerRun = [int]$Cfg.max_updates_per_run
     $coll = New-Object -ComObject Microsoft.Update.UpdateColl
+    $metaByTitle = @{}
     foreach ($u in $todo) {
-        if (-not $u.com.EulaAccepted) {
+        $kbHit = @($u.kb | Where-Object { $excludeKb -contains "$_".ToUpper() })
+        if ($kbHit.Count -gt 0) {
+            $done.skipped += "$($u.title) (excluded by exclude_kb: $($kbHit -join ', '))"
+        } elseif (-not $u.com.EulaAccepted) {
             $done.skipped += "$($u.title) (has a licence agreement: install it by hand)"
         } elseif ($u.com.InstallationBehavior.CanRequestUserInput) {
             $done.skipped += "$($u.title) (needs user input)"
+        } elseif ($maxPerRun -gt 0 -and $coll.Count -ge $maxPerRun) {
+            $done.skipped += "$($u.title) (deferred by max_updates_per_run=$maxPerRun)"
         } else {
             [void]$coll.Add($u.com)
+            $metaByTitle["$($u.com.Title)"] = $u
         }
     }
     foreach ($s in $done.skipped) { Write-Log "patch: skipped $s" }
     if ($coll.Count -eq 0) { return $done }
-    Write-Log "patch: downloading and installing $($coll.Count) update(s)"
+
     $session = Get-WUSession
-    $dl = $session.CreateUpdateDownloader()
-    $dl.Updates = $coll
-    [void]$dl.Download()
     $inst = $session.CreateUpdateInstaller()
-    $inst.Updates = $coll
-    $res = $inst.Install()
-    for ($i = 0; $i -lt $coll.Count; $i++) {
-        $rc = $res.GetUpdateResult($i).ResultCode
-        $t = $coll.Item($i).Title
-        if ($rc -eq 2 -or $rc -eq 3) { $done.installed += $t } else { $done.failed += "$t (result code $rc)" }
+    if ($inst.IsBusy) {
+        throw 'Windows Update installer is currently busy with another operation; retry later'
     }
+
+    Write-Log "patch: downloading $($coll.Count) update(s) (no-restart mode)"
+    $dl = $session.CreateUpdateDownloader()
+    $dl.ClientApplicationID = 'vulnagent'
+    try { $dl.ForceQuiet = $true } catch { }
+    $dl.Updates = $coll
+    $dlRes = $dl.Download()
+
+    $toInstall = New-Object -ComObject Microsoft.Update.UpdateColl
+    for ($i = 0; $i -lt $coll.Count; $i++) {
+        $item = $coll.Item($i)
+        $ur = $dlRes.GetUpdateResult($i)
+        if ($item.IsDownloaded -or $ur.ResultCode -eq 2 -or $ur.ResultCode -eq 3) {
+            [void]$toInstall.Add($item)
+        } else {
+            $hr = '0x{0:X8}' -f $ur.HResult
+            $done.failed += "$($item.Title) (download failed: result code $($ur.ResultCode), $hr)"
+        }
+    }
+    if ($toInstall.Count -eq 0) {
+        Write-Log ("patch: 0 downloaded, {0} failed to download" -f $done.failed.Count)
+        return $done
+    }
+
+    Write-Log "patch: installing $($toInstall.Count) downloaded update(s) silently without restart"
+    $inst.ClientApplicationID = 'vulnagent'
+    $inst.AllowSourcePrompts = $false
+    try { $inst.ForceQuiet = $true } catch { }
+    $inst.Updates = $toInstall
+    # WUA COM UpdateInstaller.Install() never initiates a reboot on its own; it only sets RebootRequired.
+    $res = $inst.Install()
+    for ($i = 0; $i -lt $toInstall.Count; $i++) {
+        $ur = $res.GetUpdateResult($i)
+        $rc = $ur.ResultCode
+        $t = "$($toInstall.Item($i).Title)"
+        $uMeta = $metaByTitle[$t]
+        $kbLabel = if ($uMeta -and @($uMeta.kb).Count) { ' [' + ($uMeta.kb -join ', ') + ']' } else { '' }
+        if ($rc -eq 2 -or $rc -eq 3) {
+            $done.installed += "$t$kbLabel"
+            if ($uMeta -and @($uMeta.kb).Count) { $done.installed_kbs += @($uMeta.kb) }
+        } else {
+            $hr = '0x{0:X8}' -f $ur.HResult
+            $done.failed += "$t$kbLabel (install failed: result code $rc, $hr)"
+        }
+    }
+    $done.installed_kbs = @($done.installed_kbs | Sort-Object -Unique)
     $done.reboot_required = [bool]$res.RebootRequired
-    Write-Log ("patch: {0} installed, {1} failed{2}" -f $done.installed.Count, $done.failed.Count,
-               $(if ($done.reboot_required) { ', restart required' } else { '' }))
+    Write-Log ("patch: {0} installed, {1} failed, {2} skipped{3}" -f $done.installed.Count, $done.failed.Count, $done.skipped.Count,
+               $(if ($done.reboot_required) { ' (restart pending - NOT restarting automatically)' } else { '' }))
     $done
 }
 
@@ -906,8 +1140,10 @@ function ConvertFrom-WingetTable([string[]]$Lines) {
 # --------------------------------------------------------------------------
 
 function Get-StoreCertificates([string]$Store) {
+    $existing = @(Get-ChildItem -LiteralPath 'Cert:\LocalMachine' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    if ($existing -notcontains $Store) { return @() }
     $path = "Cert:\LocalMachine\$Store"
-    if (Test-Path -LiteralPath $path) { @(Get-ChildItem -LiteralPath $path) }
+    @(Get-ChildItem -LiteralPath $path -ErrorAction SilentlyContinue)
 }
 
 function Get-CertificateUses {
@@ -1400,6 +1636,10 @@ function ConvertTo-HtmlReport($Report, $Doc) {
     }
     $sum = $Report.summary
     $out.Add('<div class="card"><span class="n">' + $sum.updates_missing + '</span>missing updates (' + $sum.security_updates_missing + ' security)</div>')
+    if ($null -ne $sum.kev_findings) {
+        $kcls = if ([int]$sum.kev_findings -gt 0) { ' bad' } else { ' good' }
+        $out.Add('<div class="card"><span class="n' + $kcls + '">' + $sum.kev_findings + '</span>CISA KEV (exploited)</div>')
+    }
     if ($null -ne $sum.certificates) {
         $out.Add('<div class="card"><span class="n">' + $sum.certificates + '</span>certificates (' + $sum.certificates_expired + ' expired, ' + $sum.certificates_expiring + ' expiring)</div>')
     }
@@ -1462,6 +1702,20 @@ function ConvertTo-HtmlReport($Report, $Doc) {
     $out.Add('<h2>Classic Outlook <small>(' + $rows.Count + ')</small></h2>')
     $out.Add((New-HtmlTable @('Outlook', 'Build', 'Channel', 'Status', 'Fixed in', 'Path') $rows 'Not installed, or the check is turned off.'))
 
+    if ($Report.iis) {
+        $rows = New-Object Collections.Generic.List[object]
+        foreach ($fw in @($Report.iis.frameworks)) {
+            $cls = @{ vulnerable = 'bad'; verify = 'soon'; ok = 'good' }[$fw.status]
+            $label = @{ vulnerable = 'vulnerable'; verify = 'verify patch'; ok = 'patched' }[$fw.status]
+            if (-not $label) { $label = "$($fw.status)" }
+            $rows.Add(@((Format-Html "$($fw.name) ($($fw.line))"), (Format-Html $fw.build),
+                        ('<span class="' + $cls + '">' + (Format-Html $label) + '</span>'),
+                        (Format-Html $fw.fixed), ('<span class="mono">' + (Format-Html $fw.path) + '</span>')))
+        }
+        $out.Add('<h2>IIS / Classic ASP.NET <small>(' + $rows.Count + ')</small></h2>')
+        $out.Add((New-HtmlTable @('.NET Framework', 'System.Web Build', 'Status', 'Fixed in', 'Path') $rows 'IIS installed, no affected .NET Framework runtime found.'))
+    }
+
     $rows = New-Object Collections.Generic.List[object]
     foreach ($a in @($Report.outdated_apps)) {
         $rows.Add(@((Format-Html $a.name), (Format-Html $a.version), (Format-Html $a.available), ('<span class="mono">' + (Format-Html $a.id) + '</span>')))
@@ -1516,10 +1770,119 @@ function Compare-Findings([string]$PreviousFile, $Findings, [string]$Skip, [bool
     $cur = @($Findings | Where-Object { -not $Skip -or "$($_.unique_id_from_tool)" -notlike $Skip })
     $was = @{}; foreach ($f in $old) { $was["$($f.unique_id_from_tool)"] = $true }
     $is = @{}; foreach ($f in $cur) { $is["$($f.unique_id_from_tool)"] = $true }
+    $newItems = @($cur | Where-Object { -not $was.ContainsKey("$($_.unique_id_from_tool)") } | ForEach-Object {
+        $cves = @($_.vulnerability_ids | Where-Object { "$_" -match '^CVE-\d{4}-\d+$' })
+        [ordered]@{
+            id        = "$($_.unique_id_from_tool)"
+            severity  = $_.severity
+            title     = $_.title
+            component = $_.component_name
+            cve       = $(if ($cves.Count) { $cves[0] } else { $null })
+            cves      = $cves
+        }
+    })
+    $fixedItems = @($old | Where-Object { -not $is.ContainsKey("$($_.unique_id_from_tool)") } | ForEach-Object {
+        $cves = @($_.vulnerability_ids | Where-Object { "$_" -match '^CVE-\d{4}-\d+$' })
+        [ordered]@{
+            id        = "$($_.unique_id_from_tool)"
+            severity  = $_.severity
+            title     = $_.title
+            component = $_.component_name
+            cve       = $(if ($cves.Count) { $cves[0] } else { $null })
+            cves      = $cves
+        }
+    })
+    $unchangedCount = @($cur | Where-Object { $was.ContainsKey("$($_.unique_id_from_tool)") }).Count
     [ordered]@{
-        previous = (Get-Item $PreviousFile).LastWriteTime.ToString('s'); incomplete = $Incomplete
-        new      = @($cur | Where-Object { -not $was.ContainsKey("$($_.unique_id_from_tool)") } | ForEach-Object { [ordered]@{ severity = $_.severity; title = $_.title } })
-        fixed    = @($old | Where-Object { -not $is.ContainsKey("$($_.unique_id_from_tool)") } | ForEach-Object { [ordered]@{ severity = $_.severity; title = $_.title } })
+        previous  = (Get-Item $PreviousFile).LastWriteTime.ToString('s')
+        incomplete = $Incomplete
+        unchanged = $unchangedCount
+        new       = $newItems
+        fixed     = $fixedItems
+    }
+}
+
+function Send-MonitoringAlert([string]$Kind, $Report, $Since, $Cfg, $HostInfo) {
+    $minRank = if ($SeverityOrder.Contains("$($Cfg.alert_min_severity)")) { [int]$SeverityOrder["$($Cfg.alert_min_severity)"] } else { 1 }
+    $newAll = if ($Since) { @($Since.new) } else { @() }
+    $newAlertable = @($newAll | Where-Object {
+        $r = if ($SeverityOrder.Contains("$($_.severity)")) { [int]$SeverityOrder["$($_.severity)"] } else { 4 }
+        $r -le $minRank
+    })
+
+    # 1. Windows Application Event Log (visible to SIEM / Wazuh / Sentinel / Event Forwarding)
+    if ($Cfg.event_log_alerts -and $newAlertable.Count -gt 0) {
+        try {
+            $eventId = if ($Kind -eq 'ai') { 4102 } else { 4101 }
+            $entryType = if (@($newAlertable | Where-Object { $_.severity -in @('Critical', 'High') }).Count -gt 0) { 'Warning' } else { 'Information' }
+            $lines = @("vulnagent-local ($Kind) detected $($newAlertable.Count) new finding(s) >= $($Cfg.alert_min_severity) on $($HostInfo.host):")
+            foreach ($n in ($newAlertable | Select-Object -First 25)) {
+                $cveTag = if ($n.cve) { " ($($n.cve))" } else { '' }
+                $lines += "  [$($n.severity)] $($n.title)$cveTag"
+            }
+            if ($Report.summary -and [int]$Report.summary.kev_findings -gt 0) {
+                $lines += "CRITICAL: $($Report.summary.kev_findings) finding(s) match the CISA Known Exploited Vulnerabilities (KEV) catalog."
+            }
+            if ($Report.reboot_pending) { $lines += 'NOTE: A system restart is pending to complete installed Windows updates.' }
+            Write-AppEvent 'vulnagent-local' $eventId $entryType ($lines -join [Environment]::NewLine)
+        } catch {
+            Write-Log "WARN event log alert failed: $($_.Exception.Message)"
+        }
+    }
+
+    # 2. Optional HTTPS Webhook JSON POST (supports raw JSON, Slack, Teams, Discord)
+    $url = if ($WebhookUrl) { $WebhookUrl } else { "$($Cfg.alert_webhook_url)".Trim() }
+    if (-not $url) { return }
+    if ($Cfg.alert_on_new_only -and $newAlertable.Count -eq 0) { return }
+    try {
+        $fmt = "$($Cfg.alert_webhook_format)".ToLower()
+        $payload = if ($fmt -eq 'slack' -or $fmt -eq 'teams' -or $fmt -eq 'discord') {
+            $kevNote = if ($Report.summary -and [int]$Report.summary.kev_findings -gt 0) { " | CISA KEV: $($Report.summary.kev_findings)" } else { '' }
+            $txt = "vulnagent-local ($Kind) on $($HostInfo.host): $($newAlertable.Count) new finding(s) >= $($Cfg.alert_min_severity)$kevNote"
+            if ($newAlertable.Count -gt 0) {
+                $txt += "`n" + ((@($newAlertable | Select-Object -First 10 | ForEach-Object { "- [$($_.severity)] $($_.title)" })) -join "`n")
+            }
+            if ($Report.reboot_pending) { $txt += "`nRestart pending to activate installed Windows updates." }
+            if ($fmt -eq 'discord') { [ordered]@{ content = $txt } } else { [ordered]@{ text = $txt } }
+        } else {
+            [ordered]@{
+                schema_version = '1.1'
+                source         = 'vulnagent-local'
+                kind           = $Kind
+                host           = $HostInfo.host
+                os             = $HostInfo.os
+                generated      = $Report.generated
+                reboot_pending = [bool]$Report.reboot_pending
+                kev_findings   = if ($Report.summary) { [int]$Report.summary.kev_findings } else { 0 }
+                patch          = $Report.patch
+                summary        = $Report.summary
+                new_findings   = $newAlertable
+                fixed_count    = if ($Since) { @($Since.fixed).Count } else { 0 }
+            }
+        }
+        $headers = @{}
+        if ($Cfg.alert_webhook_headers) {
+            if ($Cfg.alert_webhook_headers -is [hashtable] -or $Cfg.alert_webhook_headers -is [Collections.IDictionary]) {
+                foreach ($k in $Cfg.alert_webhook_headers.Keys) { $headers[$k] = "$($Cfg.alert_webhook_headers[$k])" }
+            } elseif ($Cfg.alert_webhook_headers.PSObject) {
+                foreach ($p in $Cfg.alert_webhook_headers.PSObject.Properties) { $headers[$p.Name] = "$($p.Value)" }
+            }
+        }
+        $body = ConvertTo-Json -InputObject $payload -Depth 8 -Compress
+        $sent = $false
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            try {
+                Invoke-RestMethod -Uri $url -Method Post -Body $body -ContentType 'application/json; charset=utf-8' -Headers $headers -TimeoutSec 30 -UseBasicParsing | Out-Null
+                $sent = $true
+                break
+            } catch {
+                if ($attempt -eq 2) { throw }
+                Start-Sleep -Seconds 3
+            }
+        }
+        if ($sent) { Write-Log "alert: sent webhook notification ($fmt, $($newAlertable.Count) new finding(s)) to $url" }
+    } catch {
+        Write-Log "WARN webhook alert failed ($url): $($_.Exception.Message)"
     }
 }
 
@@ -1966,15 +2329,26 @@ function Get-AiRuntime($Installs) {
     $listen = @()
     $ports = @{}
     foreach ($e in $AiCatalog) { foreach ($n in @($e.port)) { if ($n) { $ports[[int]$n] = $e.name } } }
+    $forwarderProcs = @('wslrelay.exe', 'com.docker.backend.exe', 'vpnkit.exe', 'docker-proxy.exe', 'ssh.exe', 'ngrok.exe', 'cloudflared.exe', 'socat.exe')
+    $mcpProcRe = '(?i)(@modelcontextprotocol[/\\]|mcp[-_]server|fastmcp|mcp[-_]remote|mcp[-_]proxy|supergateway)'
+    $procByPid = @{}
+    foreach ($pr in $procs) { $procByPid[$pr.pid] = $pr }
     foreach ($l in @(Get-Listeners)) {
         $who = $byPid[$l.pid]
+        $prObj = $procByPid[$l.pid]
+        $pn = if ($prObj) { $prObj.name } else { '' }
         $name = $null; $note = ''
         if ($who) { $name = $who.name }
-        elseif ($l.port -eq 11434) {
-            # Ollama's port, opened by another program (Docker, WSL or a proxy forwarding it)
-            $pn = @($procs | Where-Object { $_.pid -eq $l.pid } | ForEach-Object { $_.name })[0]
-            $name = 'Ollama'; $note = "port $($l.port) is Ollama's; it is opened by $(if ($pn) { $pn } else { "process $($l.pid)" }), probably forwarding to Ollama in a container or WSL"
-            $who = @{ process = $pn; path = '' }
+        elseif ($prObj -and $prObj.cmd -and $prObj.cmd -match $mcpProcRe) {
+            $name = 'MCP server'
+            $note = "running MCP server process listening on TCP port $($l.port) ($($prObj.name))"
+            $who = @{ process = $pn; path = "$($prObj.path)" }
+        }
+        elseif ($l.port -in @(11434, 6274, 6277) -or ($ports.ContainsKey($l.port) -and $forwarderProcs -contains $pn.ToLower())) {
+            $svcName = if ($ports.ContainsKey($l.port)) { $ports[$l.port] } else { 'Ollama' }
+            $name = $svcName
+            $note = "port $($l.port) is ${svcName}'s default port; opened by $(if ($pn) { $pn } else { "process $($l.pid)" }), likely forwarding to $svcName in a container, WSL, or tunnel"
+            $who = @{ process = $pn; path = $(if ($prObj) { "$($prObj.path)" } else { '' }) }
         }
         if (-not $name) { continue }
         $a = $l.address.Trim('[', ']')
@@ -2035,17 +2409,27 @@ function Get-AgentSettingIssues($Profiles) {
             'Remove defaultMode "bypassPermissions" from the managed settings, and set permissions.disableBypassPermissionsMode to "disable".'
     }
     foreach ($p in $Profiles) {
-        $f = Join-Path $p.home '.claude\settings.json'
-        $j = $null; try { $j = Read-JsonFile $f $false } catch { }
-        if ($j -and -not $bypassBlocked) {
-            if ("$(Get-JsonValue $j @('permissions', 'defaultMode'))" -eq 'bypassPermissions') {
-                $out += New-SettingIssue 'Claude Code' $p.user $f 'permissions.defaultMode = "bypassPermissions"' 'Medium' `
-                    'Claude Code starts without permission prompts: it edits files and runs commands without asking, so a prompt injection in a file or web page can run commands as this user.' `
-                    'Remove "defaultMode": "bypassPermissions" from the file. To block it for everyone, set permissions.disableBypassPermissionsMode to "disable" in C:\Program Files\ClaudeCode\managed-settings.json.'
-            } elseif ((Get-JsonValue $j @('skipDangerousModePermissionPrompt')) -eq $true) {
-                $out += New-SettingIssue 'Claude Code' $p.user $f 'skipDangerousModePermissionPrompt = true' 'Low' `
-                    'The user has turned off the warning before bypass permissions mode, so sessions can start without permission prompts.' `
-                    'Remove the setting, or block bypass mode with permissions.disableBypassPermissionsMode = "disable" in the managed settings.'
+        foreach ($cf in @('.claude\settings.json', '.claude\settings.local.json')) {
+            $f = Join-Path $p.home $cf
+            $j = $null; try { $j = Read-JsonFile $f $false } catch { }
+            if (-not $j) { continue }
+            if (-not $bypassBlocked) {
+                if ("$(Get-JsonValue $j @('permissions', 'defaultMode'))" -eq 'bypassPermissions') {
+                    $out += New-SettingIssue 'Claude Code' $p.user $f 'permissions.defaultMode = "bypassPermissions"' 'Medium' `
+                        'Claude Code starts without permission prompts: it edits files and runs commands without asking, so a prompt injection in a file or web page can run commands as this user.' `
+                        'Remove "defaultMode": "bypassPermissions" from the file. To block it for everyone, set permissions.disableBypassPermissionsMode to "disable" in C:\Program Files\ClaudeCode\managed-settings.json.'
+                } elseif ((Get-JsonValue $j @('skipDangerousModePermissionPrompt')) -eq $true) {
+                    $out += New-SettingIssue 'Claude Code' $p.user $f 'skipDangerousModePermissionPrompt = true' 'Low' `
+                        'The user has turned off the warning before bypass permissions mode, so sessions can start without permission prompts.' `
+                        'Remove the setting, or block bypass mode with permissions.disableBypassPermissionsMode = "disable" in the managed settings.'
+                }
+            }
+            $allowRules = @(Get-JsonValue $j @('permissions', 'allow'))
+            $wildShell = @($allowRules | Where-Object { "$_" -match '^(Bash(\(\*|\(:?\*\))?|PowerShell(\(\*|\(:?\*\))?)$' })
+            if ($wildShell.Count -gt 0) {
+                $out += New-SettingIssue 'Claude Code' $p.user $f ("permissions.allow contains $($wildShell -join ', ')") 'Medium' `
+                    'Claude Code is pre-approved to run arbitrary shell commands without asking.' `
+                    'Replace wildcard Bash/PowerShell allow rules with specific read-only or safe command prefixes.'
             }
         }
         # Codex CLI
@@ -2072,16 +2456,26 @@ function Get-AgentSettingIssues($Profiles) {
         if ("$(Get-JsonValue $j @('general', 'defaultApprovalMode'))" -eq 'yolo') {
             $out += New-SettingIssue 'Gemini CLI' $p.user $f 'general.defaultApprovalMode = "yolo"' 'Medium' `
                 'Gemini CLI approves every tool call, including shell commands, without asking.' 'Set general.defaultApprovalMode to "default", or remove it.'
+        } elseif ((Get-JsonValue $j @('tools', 'autoAccept')) -eq $true) {
+            $out += New-SettingIssue 'Gemini CLI' $p.user $f 'tools.autoAccept = true' 'Medium' `
+                'Gemini CLI automatically accepts tool calls without asking for confirmation.' 'Set tools.autoAccept to false, or remove it.'
+        }
+        # OpenCode
+        $f = Join-Path $p.home '.config\opencode\opencode.json'
+        $j = $null; try { $j = Read-JsonFile $f $false } catch { }
+        if ($j -and ("$(Get-JsonValue $j @('permission'))" -eq 'allow' -or "$(Get-JsonValue $j @('permission', 'bash'))" -eq 'allow')) {
+            $out += New-SettingIssue 'OpenCode' $p.user $f 'permission = "allow"' 'Medium' `
+                'OpenCode is configured to allow tool or shell execution without confirmation.' 'Set permission to "ask" or remove the unrestricted allow rule.'
         }
         # VS Code and its forks: agent mode tools approved without asking
         foreach ($ed in $Editors) {
             $f = Join-Path $p.home "AppData\Roaming\$($ed.data)\User\settings.json"
             $j = $null; try { $j = Read-JsonFile $f $true } catch { }
             if (-not $j) { continue }
-            foreach ($k in 'chat.tools.global.autoApprove', 'chat.tools.autoApprove') {
+            foreach ($k in 'chat.tools.global.autoApprove', 'chat.tools.autoApprove', 'chat.tools.terminal.autoApprove', 'cursor.composer.shouldAutoRun') {
                 if ((Get-JsonValue $j @($k)) -eq $true) {
                     $out += New-SettingIssue "$($ed.name) agent mode" $p.user $f "$k = true" 'Medium' `
-                        'Agent mode runs every tool, including terminal commands, without asking for approval.' "Remove `"$k`" from the user settings, or set it to false."
+                        'Agent mode runs tools or terminal commands without asking for approval.' "Remove `"$k`" from the user settings, or set it to false."
                     break
                 }
             }
@@ -2158,44 +2552,119 @@ function Find-SecretsInText([string]$Text) {
     $out
 }
 
-# package an MCP server starts with npx, uvx, ...; pinned when it names a version
+# package an MCP server starts with npx, uvx, docker, ...; pinned when it names a version
 function Get-McpPackage([string]$Command, $McpArgs) {
     $exe = [IO.Path]::GetFileNameWithoutExtension(("$Command" -split '[\\/]')[-1]).ToLower()
     $a = @($McpArgs | ForEach-Object { "$_" })
     if ($exe -eq 'cmd' -and $a.Count -ge 2 -and $a[0] -match '^/[cCkK]$') {
-        # "cmd /c npx -y package": the usual way to start npx on Windows
-        $exe = [IO.Path]::GetFileNameWithoutExtension(($a[1] -split '[\\/]')[-1]).ToLower()
-        $a = @($a | Select-Object -Skip 2)
+        # "cmd /c npx -y package" or "cmd /c \"npx -y package\""
+        if ($a.Count -eq 2 -and $a[1] -match '\s') {
+            $split = @($a[1].Trim() -split '\s+' | Where-Object { $_ })
+            if ($split.Count -ge 1) {
+                $exe = [IO.Path]::GetFileNameWithoutExtension(($split[0] -split '[\\/]')[-1]).ToLower()
+                $a = @($split | Select-Object -Skip 1)
+            }
+        } else {
+            $exe = [IO.Path]::GetFileNameWithoutExtension(($a[1] -split '[\\/]')[-1]).ToLower()
+            $a = @($a | Select-Object -Skip 2)
+        }
     }
     $rest = @()
+    $ecosystem = ''
     switch ($exe) {
-        { $_ -in 'npx', 'bunx', 'uvx' } { $rest = $a }
-        'pnpm' { if ($a.Count -and $a[0] -eq 'dlx') { $rest = @($a | Select-Object -Skip 1) } }
-        'pipx' { if ($a.Count -and $a[0] -eq 'run') { $rest = @($a | Select-Object -Skip 1) } }
+        { $_ -in 'npx', 'bunx' } { $rest = $a; $ecosystem = 'npm' }
+        'uvx'  { $rest = $a; $ecosystem = 'PyPI' }
+        'uv'   { if ($a.Count -ge 2 -and $a[0] -eq 'tool' -and $a[1] -eq 'run') { $rest = @($a | Select-Object -Skip 2); $ecosystem = 'PyPI' } else { return $null } }
+        'pnpm' { if ($a.Count -and $a[0] -eq 'dlx') { $rest = @($a | Select-Object -Skip 1); $ecosystem = 'npm' } else { return $null } }
+        'pipx' { if ($a.Count -and $a[0] -eq 'run') { $rest = @($a | Select-Object -Skip 1); $ecosystem = 'PyPI' } else { return $null } }
+        'docker' {
+            if ($a.Count -ge 2 -and $a[0] -eq 'run') {
+                $img = $null
+                $skipNext = $false
+                for ($i = 1; $i -lt $a.Count; $i++) {
+                    $x = $a[$i]
+                    if ($skipNext) { $skipNext = $false; continue }
+                    if ($x -in '-e', '--env', '-v', '--volume', '-p', '--publish', '--name', '--network', '-w', '--workdir', '--mount', '--entrypoint', '-u', '--user') { $skipNext = $true; continue }
+                    if ($x.StartsWith('-')) { continue }
+                    $img = $x; break
+                }
+                if (-not $img) { return $null }
+                $pinned = ($img -match '@sha256:[0-9a-fA-F]{64}$') -or ($img -match ':[^/:]+$' -and $img -notmatch ':latest$')
+                return [pscustomobject]@{ runner = 'docker'; package = $img; pinned = [bool]$pinned; ecosystem = ''; pkg_name = ''; pkg_version = '' }
+            }
+            return $null
+        }
         default { return $null }
     }
     $pkg = $null
     for ($i = 0; $i -lt $rest.Count; $i++) {
         $x = $rest[$i]
+        if ($x -match '^--(from|package)=(.+)$') { $pkg = $Matches[2]; break }
         if ($x -in '--from', '--package', '-p') { if ($i + 1 -lt $rest.Count) { $pkg = $rest[$i + 1] }; break }
         if ($x.StartsWith('-')) { continue }
         $pkg = $x; break
     }
     if (-not $pkg) { return $null }
-    $pinned = if ($exe -in 'npx', 'bunx', 'pnpm') { $pkg -match '^(@[^/]+/)?[^@]+@\d' } else { $pkg -match '(==|@)\d' }
-    [pscustomobject]@{ runner = $exe; package = $pkg; pinned = [bool]$pinned }
+    $pinned = $false; $pkgName = $pkg; $pkgVer = ''
+    if ($ecosystem -eq 'npm') {
+        if ($pkg -match '^(?<n>(?:@[^/]+/)?[^@]+)@(?<v>\d[^\s]*)$') {
+            $pinned = $true; $pkgName = $Matches['n']; $pkgVer = $Matches['v']
+        } elseif ($pkg -match '^(?<n>(?:@[^/]+/)?[^@]+)@') {
+            $pkgName = $Matches['n']
+        }
+    } else {
+        if ($pkg -match '^(?<n>[A-Za-z0-9_.-]+)(?:==|@)(?<v>\d[^\s]*)$') {
+            $pinned = $true; $pkgName = $Matches['n']; $pkgVer = $Matches['v']
+        }
+    }
+    [pscustomobject]@{ runner = $exe; package = $pkg; pinned = [bool]$pinned; ecosystem = $ecosystem; pkg_name = $pkgName; pkg_version = $pkgVer }
+}
+
+function Test-McpDangerousCommand([string]$FullCommand) {
+    if (-not $FullCommand) { return '' }
+    $patterns = @(
+        @{ label = 'download-and-execute pipeline'; re = '(?i)(curl|wget|irm|Invoke-WebRequest|Invoke-RestMethod)[^\r\n|]*\|\s*(sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)' }
+        @{ label = 'encoded PowerShell execution'; re = '(?i)(powershell|pwsh)(\.exe)?\s+.*\s-(e|ec|enc|encodedcommand)\s+[A-Za-z0-9+/=]{12,}' }
+        @{ label = 'inline Invoke-Expression'; re = '(?i)\b(Invoke-Expression|iex)\b' }
+        @{ label = 'inline shell command (-c) with chained operators'; re = '(?i)\b(bash|sh|zsh|cmd)(\.exe)?\s+(-c|/c)\s+.*(&&|\|\||;|\|)' }
+        @{ label = 'dangerous permission bypass flag'; re = '(?i)(--dangerously-skip-permissions|--allow-all-tools|--yolo)' }
+    )
+    foreach ($p in $patterns) {
+        if ($FullCommand -match $p.re) { return $p.label }
+    }
+    ''
+}
+
+function Test-McpBroadScope([string]$Command, $McpArgs) {
+    $full = (@($Command) + @($McpArgs | ForEach-Object { "$_" })) -join ' '
+    if ($full -notmatch '(?i)(filesystem|file[-_]?server|fs[-_]?mcp|desktop-commander)') { return '' }
+    foreach ($a in @($McpArgs | ForEach-Object { "$_".Trim().Trim('"', "'") })) {
+        if ($a -match '^(?:[A-Za-z]:[\\/]?|[\\/]|%USERPROFILE%|%SYSTEMDRIVE%|[A-Za-z]:[\\/]Windows[\\/]?|[A-Za-z]:[\\/]Users[\\/]?)$') {
+            return $a
+        }
+    }
+    ''
 }
 
 function New-McpServer([string]$Client, [string]$User, [string]$File, [string]$Name, [string]$Command, $McpArgs, [string]$McpUrl, [string]$Type) {
     $pkg = if ($Command) { Get-McpPackage $Command $McpArgs } else { $null }
-    $transport = if ($McpUrl) { if ($Type -match '(?i)sse') { 'sse' } else { 'http' } } else { 'stdio' }
+    $transport = if ($McpUrl) {
+        if ($McpUrl -match '^wss?://') { 'ws' }
+        elseif ($Type -match '(?i)sse') { 'sse' }
+        else { 'http' }
+    } else { 'stdio' }
     $local = $false
     if ($McpUrl -match '^[a-zA-Z]+://([^/]+)') { $local = Test-LoopbackHost (Get-BindHost $Matches[1]) }
+    $fullCmd = if ($Command) { (@($Command) + @($McpArgs | ForEach-Object { "$_" })) -join ' ' } else { '' }
+    $danger = Test-McpDangerousCommand $fullCmd
+    $broadScope = Test-McpBroadScope $Command $McpArgs
     [pscustomobject]@{
         client = $Client; user = $User; file = $File; name = $Name; transport = $transport
-        command = $(if ($Command) { (@($Command) + @($McpArgs | ForEach-Object { "$_" })) -join ' ' } else { '' })
+        command = $fullCmd
         url = $McpUrl; package = $(if ($pkg) { $pkg.package } else { '' }); pinned = $(if ($pkg) { $pkg.pinned } else { $null })
-        plain_http = ($McpUrl -match '^http://' -and -not $local); secrets = 0
+        osv_ecosystem = $(if ($pkg) { $pkg.ecosystem } else { '' }); osv_package = $(if ($pkg) { $pkg.pkg_name } else { '' }); osv_version = $(if ($pkg) { $pkg.pkg_version } else { '' })
+        plain_http = (($McpUrl -match '^http://' -or $McpUrl -match '^ws://') -and -not $local)
+        dangerous_cmd = $danger; broad_scope = $broadScope; secrets = 0
     }
 }
 
@@ -2265,9 +2734,10 @@ function Get-AgentConfigs($Profiles) {
     foreach ($p in $Profiles) {
         foreach ($c in $AgentConfigs) {
             $file = @(Resolve-AiPath $c.file $p)[0]
-            if (-not $file -or -not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+            if (-not $file) { continue }
             $fmt = if ($c.format) { $c.format } else { 'json' }
             try {
+                if (-not (Test-Path -LiteralPath $file -PathType Leaf -ErrorAction Stop)) { continue }
                 $found = @(); $servers = @()
                 if ($fmt -eq 'json') {
                     $j = Read-JsonFile $file ([bool]$c.jsonc)
@@ -2300,6 +2770,40 @@ function Get-AgentConfigs($Profiles) {
 # --------------------------------------------------------------------------
 # AI agent scan: known vulnerabilities (OSV.dev)
 # --------------------------------------------------------------------------
+
+$script:OsvDiskCache = $null
+function Read-OsvDiskCache {
+    if ($null -ne $script:OsvDiskCache) { return $script:OsvDiskCache }
+    $script:OsvDiskCache = @{}
+    $file = Join-Path $DataDir 'cache\osv-cache.json'
+    if (Test-Path -LiteralPath $file) {
+        try {
+            $raw = [IO.File]::ReadAllText($file)
+            if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                $obj = $raw | ConvertFrom-Json
+                foreach ($p in $obj.PSObject.Properties) { $script:OsvDiskCache[$p.Name] = $p.Value }
+            }
+        } catch { }
+    }
+    $script:OsvDiskCache
+}
+
+function Save-OsvDiskCache {
+    if ($null -eq $script:OsvDiskCache) { return }
+    try {
+        $dir = Join-Path $DataDir 'cache'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $cutoff = (Get-Date).AddDays(-7)
+        $pruned = [ordered]@{}
+        foreach ($k in $script:OsvDiskCache.Keys) {
+            $entry = $script:OsvDiskCache[$k]
+            try {
+                if ($entry -and $entry.cached_at -and ([datetime]$entry.cached_at) -gt $cutoff) { $pruned[$k] = $entry }
+            } catch { }
+        }
+        Write-JsonFile (Join-Path $dir 'osv-cache.json') $pruned
+    } catch { }
+}
 
 function Invoke-OsvQuery([string]$Ecosystem, [string]$Name, [string]$Version, [int]$Timeout) {
     $vulns = @(); $tok = $null
@@ -2336,7 +2840,14 @@ function Get-Cvss3Score([string]$Vector) {
 function Get-OsvSeverity($V) {
     $score = $null
     foreach ($s in @($V.severity)) {
-        if ($s -and "$($s.type)" -eq 'CVSS_V3') { $x = Get-Cvss3Score "$($s.score)"; if ($null -ne $x -and ($null -eq $score -or $x -gt $score)) { $score = $x } }
+        if (-not $s) { continue }
+        if ("$($s.type)" -eq 'CVSS_V3') {
+            $x = Get-Cvss3Score "$($s.score)"
+            if ($null -ne $x -and ($null -eq $score -or $x -gt $score)) { $score = $x }
+        } elseif ("$($s.score)" -match '^\d+(\.\d+)?$') {
+            $x = [double]"$($s.score)"
+            if ($x -ge 0 -and $x -le 10 -and ($null -eq $score -or $x -gt $score)) { $score = $x }
+        }
     }
     if ($null -ne $score) {
         $sev = if ($score -ge 9) { 'Critical' } elseif ($score -ge 7) { 'High' } elseif ($score -ge 4) { 'Medium' } else { 'Low' }
@@ -2364,31 +2875,85 @@ function Get-OsvFixed($V, [string]$Name, [string]$Version) {
     $best
 }
 
-function Get-AiVulnerabilities($Installs, $Cfg, $Errs) {
-    $out = @()
-    $done = @{}
-    foreach ($i in $Installs) {
-        if (-not $i.osv_package -or -not $i.version) { continue }
-        $key = "$($i.osv_ecosystem)|$($i.osv_package)|$($i.version)"
-        if (-not $done.ContainsKey($key)) {
-            try {
-                $done[$key] = @(Invoke-OsvQuery $i.osv_ecosystem $i.osv_package $i.version 60)
-            } catch {
-                $Errs.Add("OSV.dev: $($_.Exception.Message)")
-                return $out   # offline: don't try the other packages
+function Get-OsvCached([string]$Ecosystem, [string]$Pkg, [string]$Version, $Cache, [ref]$NetFailures, [ref]$Dirty, $Errs) {
+    $key = "$Ecosystem|$Pkg|$Version"
+    $freshCutoff = (Get-Date).AddHours(-12)
+    $staleCutoff = (Get-Date).AddDays(-7)
+    if ($Cache.ContainsKey($key)) {
+        $entry = $Cache[$key]
+        try {
+            if ($entry -and $entry.cached_at -and ([datetime]$entry.cached_at) -gt $freshCutoff) {
+                return @($entry.vulns)
             }
+        } catch { }
+    }
+    if ($NetFailures.Value -ge 2) {
+        if ($Cache.ContainsKey($key)) {
+            try { if (([datetime]$Cache[$key].cached_at) -gt $staleCutoff) { return @($Cache[$key].vulns) } } catch { }
         }
-        $list = @(foreach ($v in $done[$key]) {
+        return $null
+    }
+    try {
+        $raw = @(Invoke-OsvQuery $Ecosystem $Pkg $Version 30)
+        $NetFailures.Value = 0
+        $list = @(foreach ($v in $raw) {
             $sv = Get-OsvSeverity $v
             $ids = @(@($v.id) + @($v.aliases) | Where-Object { $_ } | Select-Object -Unique)
             [pscustomobject]@{
                 id = "$($v.id)"; cves = @($ids | Where-Object { $_ -like 'CVE-*' }); ids = $ids; severity = $sv.severity; score = $sv.score
                 summary = (Get-Clip ("$(if ($v.summary) { $v.summary } else { "$($v.details)".Split("`n")[0] })".Trim()) 200)
-                fixed = (Get-OsvFixed $v $i.osv_package $i.version); url = "https://osv.dev/vulnerability/$($v.id)"
+                fixed = (Get-OsvFixed $v $Pkg $Version); url = "https://osv.dev/vulnerability/$($v.id)"
             }
         })
-        if ($list) { $out += [pscustomobject]@{ install = $i; vulns = $list } }
+        $Cache[$key] = [ordered]@{ cached_at = (Get-Date).ToString('s'); vulns = $list }
+        $Dirty.Value = $true
+        return $list
+    } catch {
+        $status = $null
+        try { $status = [int]$_.Exception.Response.StatusCode } catch { }
+        if ($status -ge 400 -and $status -lt 500) {
+            # bad package/version format: do not abort remaining OSV checks
+            Write-Log "  OSV.dev skipped $Pkg $Version ($Ecosystem): HTTP $status"
+            return @()
+        }
+        $NetFailures.Value++
+        if ($Cache.ContainsKey($key)) {
+            try {
+                if (([datetime]$Cache[$key].cached_at) -gt $staleCutoff) {
+                    Write-Log "  OSV.dev unreachable for $Pkg ($($_.Exception.Message)): using cached result"
+                    return @($Cache[$key].vulns)
+                }
+            } catch { }
+        }
+        $Errs.Add("OSV.dev ($Pkg $Version): $($_.Exception.Message)")
+        return $null
     }
+}
+
+function Get-AiVulnerabilities($Installs, $McpServers, $Cfg, $Errs) {
+    $out = @()
+    $cache = Read-OsvDiskCache
+    $netFailures = 0
+    $dirty = $false
+    foreach ($i in @($Installs)) {
+        if (-not $i.osv_package -or -not $i.version) { continue }
+        $list = Get-OsvCached $i.osv_ecosystem $i.osv_package $i.version $cache ([ref]$netFailures) ([ref]$dirty) $Errs
+        if ($list -and @($list).Count -gt 0) {
+            $out += [pscustomobject]@{ kind = 'agent'; install = $i; vulns = @($list) }
+        }
+    }
+    foreach ($m in @($McpServers)) {
+        if (-not $m.osv_ecosystem -or -not $m.osv_package -or -not $m.osv_version) { continue }
+        $list = Get-OsvCached $m.osv_ecosystem $m.osv_package $m.osv_version $cache ([ref]$netFailures) ([ref]$dirty) $Errs
+        if ($list -and @($list).Count -gt 0) {
+            $fakeInstall = [pscustomobject]@{
+                name = "MCP server $($m.name)"; version = $m.osv_version; user = $m.user; path = $m.file
+                osv_ecosystem = $m.osv_ecosystem; osv_package = $m.osv_package
+            }
+            $out += [pscustomobject]@{ kind = 'mcp'; install = $fakeInstall; mcp = $m; vulns = @($list) }
+        }
+    }
+    if ($dirty) { Save-OsvDiskCache }
     $out
 }
 
@@ -2528,10 +3093,28 @@ function ConvertTo-McpFindings($M, [bool]$Inventory) {
     }
     if ($M.plain_http) {
         New-Finding @{
-            title = "MCP server $($M.name) uses unencrypted HTTP ($($M.client), $($M.user))"; severity = 'Medium'
+            title = "MCP server $($M.name) uses unencrypted transport ($($M.client), $($M.user))"; severity = 'Medium'
             description = (($desc + '**Risk:** the requests, tool results and any token in the headers cross the network in clear text.') -join "`n")
-            mitigation = 'Use the https:// address of the server, or remove it if it is not needed.'
+            mitigation = 'Use an encrypted https:// or wss:// address for the server, or remove it if it is not needed.'
             component_name = $M.name; file_path = $M.file; vuln_id_from_tool = 'ai-mcp-http'; unique_id_from_tool = $base + '|http'
+            tags = @('vulnagent', 'windows', 'ai-agent', 'mcp')
+        }
+    }
+    if ($M.dangerous_cmd) {
+        New-Finding @{
+            title = "MCP server $($M.name) uses risky command pattern: $($M.dangerous_cmd) ($($M.client), $($M.user))"; severity = 'High'
+            description = (($desc + "**Risk:** this MCP server command matches '$($M.dangerous_cmd)', a pattern frequently used in supply-chain compromises, rug-pulls, or unsafe command execution.") -join "`n")
+            mitigation = 'Audit this MCP server definition immediately. Replace inline shell/download wrappers with a pinned local binary or pinned package version.'
+            component_name = $M.name; file_path = $M.file; vuln_id_from_tool = 'ai-mcp-dangerous-cmd'; unique_id_from_tool = $base + '|dangerous-cmd'
+            tags = @('vulnagent', 'windows', 'ai-agent', 'mcp')
+        }
+    }
+    if ($M.broad_scope) {
+        New-Finding @{
+            title = "MCP server $($M.name) grants broad filesystem access ($($M.broad_scope)) ($($M.client), $($M.user))"; severity = 'Medium'
+            description = (($desc + "**Scope:** $($M.broad_scope)`n**Risk:** giving a filesystem MCP server access to a whole drive, Windows folder, or full user profile lets any prompt injection read credentials or modify sensitive files.") -join "`n")
+            mitigation = 'Restrict the filesystem MCP server arguments to specific project folders only.'
+            component_name = $M.name; file_path = $M.file; vuln_id_from_tool = 'ai-mcp-broad-scope'; unique_id_from_tool = $base + '|broad-scope'
             tags = @('vulnagent', 'windows', 'ai-agent', 'mcp')
         }
     }
@@ -2677,19 +3260,45 @@ function Get-AiPath([string]$Path) {
 function Invoke-VulnScan($cfg, $hi) {
     try {
         Write-Log 'vulnerability scan'
+        # Work on a local copy so -InstallUpdates / -NoRestart never mutate caller config
+        $runCfg = [ordered]@{}
+        foreach ($k in $cfg.Keys) { $runCfg[$k] = $cfg[$k] }
         if ($InstallUpdates) {
             # a run started by hand patches as asked and never restarts on its own
-            $cfg.install_updates = $InstallUpdates
-            $cfg.reboot_after_updates = $false
+            $runCfg.install_updates = $InstallUpdates
+            $runCfg.reboot_after_updates = $false
         }
+        if ($NoRestart) {
+            $runCfg.reboot_after_updates = $false
+        }
+        $cfg = $runCfg
         $today = Get-Date
         $errs = New-Object Collections.Generic.List[string]
 
-        # 1. patching (off unless enabled in the config or with -InstallUpdates)
+        # 1. initial Windows Update search (avoids double WUA queries when patching is enabled)
+        Write-Log 'searching for missing updates (this can take a few minutes)'
+        $updates = @()
+        $wuSearchOk = $false
+        try {
+            $updates = @(Get-MissingUpdates $cfg)
+            $wuSearchOk = $true
+        } catch {
+            $errs.Add('Windows Update: ' + (Get-WUErrorText $_))
+        }
+
+        # 2. automatic download & install with NO restart (when enabled in config or with -InstallUpdates)
         $patch = $null
         $patchMode = "$($cfg.install_updates)".ToLower()
-        if ((-not $NoPatch -or $InstallUpdates) -and ($patchMode -eq 'security' -or $patchMode -eq 'all')) {
-            try { $patch = Install-WindowsUpdates $cfg } catch { $errs.Add('patch: ' + (Get-WUErrorText $_)) }
+        if ($wuSearchOk -and (-not $NoPatch -or $InstallUpdates) -and ($patchMode -eq 'security' -or $patchMode -eq 'all')) {
+            try {
+                $patch = Install-WindowsUpdates $cfg $updates
+                if ($patch -and @($patch.installed).Count -gt 0) {
+                    Write-Log 're-checking missing updates after installation'
+                    try { $updates = @(Get-MissingUpdates $cfg) } catch { $errs.Add('Windows Update (post-patch): ' + (Get-WUErrorText $_)) }
+                }
+            } catch {
+                $errs.Add('patch: ' + (Get-WUErrorText $_))
+            }
         }
         $winget = if ($cfg.include_winget -or $cfg.winget_upgrade) { Find-Winget } else { $null }
         if (-not $NoPatch -and $cfg.winget_upgrade -and $winget) {
@@ -2699,11 +3308,8 @@ function Invoke-VulnScan($cfg, $hi) {
                 Select-Object -Last 20 | ForEach-Object { Write-Log "  $_" }
         }
 
-        # 2. scan
+        # 3. build findings
         $findings = New-Object Collections.Generic.List[object]
-        Write-Log 'searching for missing updates (this can take a few minutes)'
-        $updates = @()
-        try { $updates = @(Get-MissingUpdates $cfg) } catch { $errs.Add('Windows Update: ' + (Get-WUErrorText $_)) }
         $relevant = @($updates | Where-Object { $_.classification -ne 'Definition Updates' -and
                                                 ($_.security -or $cfg.include_non_security_updates) })
         foreach ($u in $relevant) { $findings.Add((ConvertTo-UpdateFinding $u $hi)) }
@@ -2802,12 +3408,20 @@ function Invoke-VulnScan($cfg, $hi) {
         }
         foreach ($e in $errs) { Write-Log "ERROR $e" }
 
-        # 3. reports
+        # 3. CISA KEV cross-reference (actively exploited CVEs)
+        $kevHits = 0
+        if ($cfg.include_cisa_kev) {
+            $kevMap = Get-CisaKevCatalog
+            $kevHits = Add-CisaKevEnrichment $findings $kevMap
+            if ($kevHits -gt 0) { Write-Log "  CISA KEV: $kevHits finding(s) match actively exploited vulnerabilities!" }
+        }
+
+        # 4. reports
         $since = Compare-Findings (Join-Path $DataDir 'reports\scan-findings.json') $findings $null ($errs.Count -gt 0)
         $doc = [ordered]@{
             name = 'vulnagent-local'; type = $SCAN_TYPE; version = $VERSION
-            description = '{0} - {1} {2}.{3}, {4} updates missing ({5} security), {6} programs installed, {7} certificates' -f `
-                $hi.host, $hi.os, $hi.version, $hi.ubr, $updates.Count, $secCount, $software.Count, $certs.Count
+            description = '{0} - {1} {2}.{3}, {4} updates missing ({5} security), {6} CISA KEV, {7} programs installed, {8} certificates' -f `
+                $hi.host, $hi.os, $hi.version, $hi.ubr, $updates.Count, $secCount, $kevHits, $software.Count, $certs.Count
             findings = $findings.ToArray()
         }
         $report = [ordered]@{
@@ -2816,6 +3430,7 @@ function Invoke-VulnScan($cfg, $hi) {
             missing_updates = @($updates | Select-Object -Property * -ExcludeProperty com)
             runtimes = $runtimes; outlook = $outlook; iis = $iis; outdated_apps = $apps; certificates = $certs; software = $software
             summary = [ordered]@{ findings = $findings.Count; updates_missing = $updates.Count; security_updates_missing = $secCount
+                                  kev_findings = $kevHits
                                   certificates = $certs.Count; certificates_expired = @($certs | Where-Object { $_.status -eq 'expired' }).Count
                                   certificates_expiring = @($certs | Where-Object { $_.status -eq 'expiring' }).Count
                                   outlook_vulnerable = @($outlook | Where-Object { $_.status -eq 'vulnerable' -or $_.status -eq 'eol' }).Count }
@@ -2836,16 +3451,17 @@ function Invoke-VulnScan($cfg, $hi) {
         if ($since) { Write-Log ("since the last run: {0} new, {1} {2}" -f @($since.new).Count, @($since.fixed).Count, $(if ($since.incomplete) { 'gone (part of the scan failed)' } else { 'fixed' })) }
         Write-Log "report: $(Join-Path $DataDir 'reports\scan.html')"
 
-        if ($patch -and $patch.reboot_required -and $cfg.reboot_after_updates) {
+        Send-MonitoringAlert 'scan' $report $since $cfg $hi
+        if ($patch -and $patch.reboot_required -and $cfg.reboot_after_updates -and -not $NoRestart) {
             Write-Log 'restarting in 10 minutes to finish installing updates'
             & shutdown.exe /r /t 600 /d p:2:17 /c 'vulnagent: restarting to finish installing Windows updates' | Out-Null
         } elseif ($patch -and $patch.reboot_required) {
-            Write-Log 'RESTART NEEDED to finish installing the updates (not restarting automatically)'
+            Write-Log 'RESTART NEEDED to finish installing the updates (no-restart policy active: not restarting automatically)'
         }
         if ($errs.Count) { return 2 }
         return 0
     } catch {
-        Write-Log "ERROR $($_.Exception.Message)"
+        Write-Log "ERROR $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
         return 3
     }
 }
@@ -2892,11 +3508,11 @@ function Invoke-AiScan($cfg, $hi) {
         } catch { $errs.Add('environment variables: ' + $_.Exception.Message) }
         Write-Log "  $($mcp.Count) MCP servers, $($secrets.Count) secrets in plain text, $($settings.Count) risky settings"
 
-        # 3. known vulnerabilities
+        # 3. known vulnerabilities (installed AI agents + pinned MCP server packages)
         $vulns = @()
         if ($cfg.ai_osv) {
-            $vulns = @(Get-AiVulnerabilities $installs $cfg $errs)
-            Write-Log "  OSV.dev: $($vulns.Count) agents with known vulnerabilities"
+            $vulns = @(Get-AiVulnerabilities $installs $mcp $cfg $errs)
+            Write-Log "  OSV.dev: $($vulns.Count) AI agent / MCP package(s) with known vulnerabilities"
         }
 
         # 4. findings
@@ -2923,6 +3539,12 @@ function Invoke-AiScan($cfg, $hi) {
         $kept = @($findings | Where-Object { -not (Test-Ignored $_ $cfg) })
         $findings = New-Object Collections.Generic.List[object]
         foreach ($f in $kept) { $findings.Add($f) }
+        $aiKevHits = 0
+        if ($cfg.include_cisa_kev) {
+            $kevMap = Get-CisaKevCatalog
+            $aiKevHits = Add-CisaKevEnrichment $findings $kevMap
+            if ($aiKevHits -gt 0) { Write-Log "  CISA KEV (AI/MCP): $aiKevHits finding(s) match actively exploited vulnerabilities!" }
+        }
         foreach ($e in $errs) { Write-Log "ERROR $e" }
 
         # 5. reports
@@ -2943,7 +3565,7 @@ function Invoke-AiScan($cfg, $hi) {
             summary = [ordered]@{ findings = $findings.Count; user_profiles = $profiles.Count; agents = $installs.Count
                                   running = @($installs | Where-Object { $_.running }).Count; mcp_servers = $mcp.Count
                                   exposed_servers = @($exposed | Sort-Object name, port -Unique).Count; secrets = $secrets.Count
-                                  risky_settings = $settings.Count; vulnerable_agents = $vulns.Count }
+                                  risky_settings = $settings.Count; vulnerable_agents = $vulns.Count; kev_findings = $aiKevHits }
         }
         if ($aiOutput) { Write-JsonFile $aiOutput $doc; Write-Log "wrote $aiOutput" }
         $page = $null
@@ -2959,11 +3581,12 @@ function Invoke-AiScan($cfg, $hi) {
         $bySev = foreach ($s in $counts.Keys) { if ($counts[$s]) { "$s $($counts[$s])" } }
         Write-Log ("{0} findings: {1}" -f $findings.Count, $(if ($bySev) { $bySev -join ', ' } else { 'none' }))
         if ($since) { Write-Log ("since the last run: {0} new, {1} {2}" -f @($since.new).Count, @($since.fixed).Count, $(if ($since.incomplete) { 'gone (part of the scan failed)' } else { 'fixed' })) }
+        Send-MonitoringAlert 'ai' $report $since $cfg $hi
         Write-Log "report: $(Join-Path $DataDir 'reports\ai.html')"
         if ($errs.Count) { return 2 }
         return 0
     } catch {
-        Write-Log "ERROR $($_.Exception.Message)"
+        Write-Log "ERROR $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
         return 3
     }
 }
@@ -2971,11 +3594,15 @@ function Invoke-AiScan($cfg, $hi) {
 function Invoke-Main {
     try {
         Initialize-DataDir
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072  # TLS 1.2
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 12288 -bor 3072  # TLS 1.3 + 1.2
+        } catch {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072  # TLS 1.2
+        }
         $cfg = Read-Config $ConfigPath
         $hi = Get-HostInfo
     } catch {
-        Write-Log "ERROR $($_.Exception.Message)"
+        Write-Log "ERROR $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
         return 3
     }
     Write-Log "vulnagent-local-scan $VERSION on $($hi.host): $($hi.os) $($hi.version).$($hi.ubr)"

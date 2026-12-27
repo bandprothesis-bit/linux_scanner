@@ -95,14 +95,16 @@ param(
     [switch]$DryRun,
     [string]$Output,
     [string]$Html,
-    [ValidateSet('safe', 'all', 'cis')][string]$Apply,
+    [ValidateSet('auto', 'safe', 'all', 'cis')][string]$Apply,
     [string[]]$Only,
     [string[]]$Exclude,
     [string]$Undo,
+    [switch]$ForceWorkloads,
+    [switch]$NoWorkloadGuard,
     [switch]$List
 )
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.0.0'
+$VERSION = '1.2.0'
 $SCAN_TYPE = 'Generic Findings Import'
 $DataDir = Join-Path "$env:SystemDrive\" 'vulnagent-local'   # C:\vulnagent-local
 if (-not $ConfigPath) { $ConfigPath = Join-Path $DataDir 'config.json' }
@@ -115,6 +117,13 @@ $DefaultConfig = [ordered]@{
     cis_checks               = $true              # also check the CIS Level 1 settings outside the Microsoft baseline
     iis_checks               = $true              # check the IIS settings, where IIS is installed
     sql_checks               = $true              # check the SQL Server settings, where SQL Server is installed
+    workload_aware           = $true              # protect active workloads (IIS/SQL/AD/WinRM/RDS/Hyper-V/File/Print/Exchange/Cluster) during -Apply
+    event_log_alerts         = $true              # write Application Event Log entry on newly failing hardening checks
+    alert_webhook_url        = ''                 # optional HTTPS URL to POST alerts when newly failing checks appear
+    alert_webhook_headers    = @{}                # optional extra HTTP headers
+    alert_webhook_format     = 'json'             # json | slack | teams | discord
+    alert_min_severity       = 'High'             # Critical | High | Medium | Low | Info
+    alert_on_new_only        = $true              # only fire webhook when newly failing checks are detected
     keep_reports_days        = 90                 # dated copies in reports\history; 0 keeps them all
 }
 
@@ -137,7 +146,28 @@ function Write-Log([string]$Message) {
 }
 
 function Write-TextFile([string]$Path, [string]$Text) {
-    [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
+    $enc = New-Object Text.UTF8Encoding $false
+    $dir = Split-Path -Path $Path -Parent
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $tmp = '{0}.{1}.{2}.tmp' -f $Path, $PID, ([Guid]::NewGuid().ToString('N').Substring(0, 8))
+    try {
+        [IO.File]::WriteAllText($tmp, $Text, $enc)
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+                if (Test-Path -LiteralPath $Path) {
+                    [IO.File]::Replace($tmp, $Path, [NullString]::Value)
+                } else {
+                    [IO.File]::Move($tmp, $Path)
+                }
+                return
+            } catch {
+                if ($attempt -eq 5) { throw }
+                Start-Sleep -Milliseconds (150 * $attempt)
+            }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 function Write-JsonFile([string]$Path, $Object) {
@@ -152,13 +182,29 @@ function Get-Clip([string]$Text, [int]$Max) {
 function Read-Config([string]$Path) {
     $cfg = [ordered]@{}
     foreach ($k in $DefaultConfig.Keys) { $cfg[$k] = $DefaultConfig[$k] }
-    if (Test-Path $Path) {
-        $j = Get-Content -Path $Path -Raw | ConvertFrom-Json
-        foreach ($p in $j.PSObject.Properties) {
-            if (-not $p.Name.StartsWith('_')) { $cfg[$p.Name] = $p.Value }
+    if (Test-Path -LiteralPath $Path) {
+        try {
+            $raw = Get-Content -LiteralPath $Path -Raw
+            if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                $j = $raw | ConvertFrom-Json
+                foreach ($p in $j.PSObject.Properties) {
+                    if (-not $p.Name.StartsWith('_')) { $cfg[$p.Name] = $p.Value }
+                }
+            }
+        } catch {
+            Write-Log "WARN config $Path is invalid JSON ($($_.Exception.Message)); using defaults"
         }
     }
     $cfg
+}
+
+function Write-AppEvent([string]$Source, [int]$EventId, [string]$EntryType, [string]$Message) {
+    if (-not [Diagnostics.EventLog]::SourceExists($Source)) {
+        [Diagnostics.EventLog]::CreateEventSource($Source, 'Application')
+    }
+    $type = [Diagnostics.EventLogEntryType]::$EntryType
+    $clipped = if ($Message.Length -gt 30000) { $Message.Substring(0, 29997) + '...' } else { $Message }
+    [Diagnostics.EventLog]::WriteEntry($Source, $clipped, $type, $EventId)
 }
 
 function Assert-Admin {
@@ -209,9 +255,90 @@ function Get-HostInfo {
         domain  = [bool]$cs.PartOfDomain
         role    = @('standalone workstation', 'domain member workstation', 'standalone server',
                     'domain member server', 'domain controller', 'domain controller')[$role]
-        iis     = $(try { Get-IisInfo } catch { $null })
-        sql     = @(try { Get-SqlInstances } catch { })
+        iis       = $(try { Get-IisInfo } catch { $null })
+        sql       = @(try { Get-SqlInstances } catch { })
+        workloads = @(try { Get-SystemWorkloads ($role -ge 4) } catch { })
     }
+}
+
+# Detect active roles/services/workloads so hardening adapts to what this machine is actually running
+function Get-SystemWorkloads([bool]$IsDc) {
+    $found = New-Object Collections.Generic.List[string]
+    $svcs = @{}
+    try {
+        foreach ($s in (Get-Service -ErrorAction SilentlyContinue)) { $svcs[$s.Name.ToLower()] = $s }
+    } catch { }
+    $isRunning = { param([string]$Name) $svcs.ContainsKey($Name.ToLower()) -and "$($svcs[$Name.ToLower()].Status)" -eq 'Running' }
+
+    if ($IsDc -or (& $isRunning 'ntds') -or (& $isRunning 'adws')) { $found.Add('ad_ds') }
+    if (& $isRunning 'dns') { $found.Add('dns') }
+    if (& $isRunning 'dhcpserver') { $found.Add('dhcp') }
+    if (Get-IisInfo) { $found.Add('iis') }
+    if (@(Get-SqlInstances).Count -gt 0) { $found.Add('sql') }
+    if ((& $isRunning 'msexchangeis') -or (& $isRunning 'msexchangetransport') -or (& $isRunning 'msexchangefrontendtransport')) { $found.Add('exchange') }
+    if (& $isRunning 'winrm') {
+        $hasListener = $false
+        try {
+            $listeners = @(Get-ChildItem 'WSMan:\localhost\Listener' -ErrorAction SilentlyContinue)
+            $hasListener = ($listeners.Count -gt 0)
+        } catch { $hasListener = $true }
+        if ($hasListener) { $found.Add('winrm') }
+    }
+    $rdpDenied = (Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections').value
+    if ((& $isRunning 'termservice') -and ($rdpDenied -eq 0 -or (& $isRunning 'sessionenv') -or (& $isRunning 'rdms') -or (& $isRunning 'tscpubrpc'))) {
+        $found.Add('rds')
+    }
+    if ((& $isRunning 'vmms') -or (& $isRunning 'vmcompute')) { $found.Add('hyperv') }
+    if (& $isRunning 'lanmanserver') {
+        try {
+            $shares = @(Get-CimInstance Win32_Share -ErrorAction SilentlyContinue | Where-Object {
+                $_.Type -eq 0 -and $_.Name -notin @('ADMIN$', 'IPC$', 'NETLOGON', 'SYSVOL', 'print$') -and $_.Name -notmatch '^[A-Z]\$$'
+            })
+            if ($shares.Count -gt 0) { $found.Add('file_server') }
+        } catch { }
+    }
+    if (& $isRunning 'spooler') {
+        try {
+            $printers = @(Get-CimInstance Win32_Printer -Filter 'Shared = TRUE' -ErrorAction SilentlyContinue)
+            if ($printers.Count -gt 0) { $found.Add('print_server') }
+        } catch { }
+    }
+    if (& $isRunning 'clussvc') { $found.Add('cluster') }
+    if (& $isRunning 'wsusservice') { $found.Add('wsus') }
+    if ((& $isRunning 'docker') -or (& $isRunning 'containerd')) { $found.Add('containers') }
+    @($found | Sort-Object -Unique)
+}
+
+# Map detected active workloads to check IDs that should be protected from blind auto-remediation
+function Get-WorkloadGuards($H) {
+    $guards = [ordered]@{}
+    $wl = @($H.workloads)
+    $addGuard = { param([string]$Id, [string]$Reason)
+        if ($guards.Contains($Id)) { $guards[$Id] += "; $Reason" } else { $guards[$Id] = $Reason }
+    }
+    if ($wl -contains 'print_server') {
+        & $addGuard 'SYS-16' 'Print Server workload detected (shared printers active)'
+    }
+    if ($wl -contains 'winrm') {
+        & $addGuard 'WRM-02' 'WinRM active listener detected (verify HTTPS/Kerberos before restricting client/service)'
+    }
+    if ($wl -contains 'rds') {
+        & $addGuard 'RDP-05' 'Active RDP/RDS workload detected (verify users do not rely on drive redirection)'
+    }
+    if ($wl -contains 'file_server' -or $wl -contains 'cluster') {
+        & $addGuard 'SMB-02' 'File Server/Cluster workload detected (verify no legacy SMBv1 clients before disabling)'
+        & $addGuard 'SMB-08' 'File Server/Cluster workload detected (verify all SMB clients support SMB 3.0+)'
+        & $addGuard 'URA-16' 'File Server/Cluster workload detected (network logon restrictions can block share access)'
+    }
+    if ($wl -contains 'exchange' -or $wl -contains 'sql' -or $wl -contains 'ad_ds') {
+        & $addGuard 'NET-09' 'AD/SQL/Exchange workload detected (strict RPC auth can disrupt legacy service calls)'
+        & $addGuard 'URA-14' 'AD/SQL/Exchange workload detected (verify local admin network logon is not used by management tools)'
+        & $addGuard 'LSA-04' 'AD/SQL/Exchange workload detected (verify no legacy NTLMv1 clients depend on this server)'
+    }
+    if ($wl -contains 'hyperv' -or $wl -contains 'cluster') {
+        & $addGuard 'NET-09' 'Hyper-V/Cluster workload detected (verify live migration and cluster RPC before tightening)'
+    }
+    $guards
 }
 
 function Get-BaselineName($H) {
@@ -1189,8 +1316,15 @@ function Set-RegValue([string]$Path, [string]$Name, $Value, [string]$Type) {
 # Remove-ItemProperty would read the * in names like \\*\SYSVOL as a wildcard
 function Remove-RegValue([string]$Path, [string]$Name) {
     if (-not (Get-RegValue $Path $Name).exists) { return }
-    $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(($Path -replace '^HKLM:\\', ''), $true)
-    try { $k.DeleteValue($Name) } finally { $k.Close() }
+    $root = [Microsoft.Win32.Registry]::LocalMachine
+    $sub = $Path
+    if ($Path -match '^HKLM:\\(.+)$') { $root = [Microsoft.Win32.Registry]::LocalMachine; $sub = $Matches[1] }
+    elseif ($Path -match '^HKCU:\\(.+)$') { $root = [Microsoft.Win32.Registry]::CurrentUser; $sub = $Matches[1] }
+    elseif ($Path -match '^HKU:\\(.+)$') { $root = [Microsoft.Win32.Registry]::Users; $sub = $Matches[1] }
+    elseif ($Path -match '^HKCR:\\(.+)$') { $root = [Microsoft.Win32.Registry]::ClassesRoot; $sub = $Matches[1] }
+    $k = $root.OpenSubKey($sub, $true)
+    if (-not $k) { throw "cannot open registry key for writing: $Path" }
+    try { $k.DeleteValue($Name, $false) } finally { $k.Close() }
 }
 
 # 1 success, 2 failure, 3 both, by subcategory GUID (auditpol /backup is the same in every language)
@@ -3306,9 +3440,11 @@ function Compare-Findings([string]$PreviousFile, $Findings, [string]$Skip, [bool
     $was = @{}; foreach ($f in $old) { $was["$($f.unique_id_from_tool)"] = $true }
     $is = @{}; foreach ($f in $cur) { $is["$($f.unique_id_from_tool)"] = $true }
     [ordered]@{
-        previous = (Get-Item $PreviousFile).LastWriteTime.ToString('s'); incomplete = $Incomplete
-        new      = @($cur | Where-Object { -not $was.ContainsKey("$($_.unique_id_from_tool)") } | ForEach-Object { [ordered]@{ severity = $_.severity; title = $_.title } })
-        fixed    = @($old | Where-Object { -not $is.ContainsKey("$($_.unique_id_from_tool)") } | ForEach-Object { [ordered]@{ severity = $_.severity; title = $_.title } })
+        previous   = (Get-Item $PreviousFile).LastWriteTime.ToString('s')
+        incomplete = $Incomplete
+        unchanged  = @($cur | Where-Object { $was.ContainsKey("$($_.unique_id_from_tool)") }).Count
+        new        = @($cur | Where-Object { -not $was.ContainsKey("$($_.unique_id_from_tool)") } | ForEach-Object { [ordered]@{ id = "$($_.unique_id_from_tool)"; severity = $_.severity; title = $_.title } })
+        fixed      = @($old | Where-Object { -not $is.ContainsKey("$($_.unique_id_from_tool)") } | ForEach-Object { [ordered]@{ id = "$($_.unique_id_from_tool)"; severity = $_.severity; title = $_.title } })
     }
 }
 
@@ -3434,8 +3570,24 @@ function Invoke-Undo([string]$Which, $All, $Errs) {
             Write-Log "  undone $($x.id) $($c.title)"
         } catch { $Errs.Add("undo $($x.id): $($_.Exception.Message)") }
     }
-    if (-not $DryRun) { Move-Item $file ($file -replace 'backup-', 'undone-') -Force }
+    if (-not $DryRun) {
+        if ($Errs.Count -eq 0) {
+            $parent = Split-Path -Path $file -Parent
+            $leaf = (Split-Path -Path $file -Leaf) -replace '^backup-', 'undone-'
+            Move-Item -LiteralPath $file -Destination (Join-Path $parent $leaf) -Force
+        } else {
+            Write-Log "  undo had $($Errs.Count) error(s): keeping $file so failed items can be retried"
+        }
+    }
     $done
+}
+
+function Export-PreChangeSnapshot([string]$Stamp) {
+    $snapDir = Join-Path $BackupDir "snapshot-$Stamp"
+    New-Item -ItemType Directory -Force -Path $snapDir | Out-Null
+    try { & secedit.exe /export /cfg (Join-Path $snapDir 'secedit.inf') /areas SECURITYPOLICY USER_RIGHTS /quiet 2>&1 | Out-Null } catch { }
+    try { & auditpol.exe /backup "/file:$(Join-Path $snapDir 'auditpol.csv')" 2>&1 | Out-Null } catch { }
+    $snapDir
 }
 
 function Invoke-Main {
@@ -3479,7 +3631,9 @@ function Invoke-Main {
             return 0
         }
 
-        Write-Log "vulnagent-local-harden $VERSION on $($hi.host): $($hi.os) build $($hi.build), $($hi.role)"
+        $wlGuards = if ($cfg.workload_aware -and -not $NoWorkloadGuard) { Get-WorkloadGuards $hi } else { [ordered]@{} }
+        $wlLabel = if (@($hi.workloads).Count) { ($hi.workloads -join ', ') } else { 'none detected' }
+        Write-Log "vulnagent-local-harden $VERSION on $($hi.host): $($hi.os) build $($hi.build), $($hi.role); workloads: $wlLabel"
         $nCis = @($catalog | Where-Object { $_.cisOnly }).Count
         Write-Log ("compared with {0}: {1} checks{2}" -f (Get-BaselineName $hi), ($catalog.Count - $nCis - $nIis - $nSql), $(if ($nCis) { ", plus $nCis CIS Level 1 checks" } else { '' }))
         foreach ($a in $alsoChecked) { Write-Log "also checked: $a" }
@@ -3494,31 +3648,57 @@ function Invoke-Main {
 
         $results = @(Invoke-Audit $catalog $ctx $accepted)
         $changes = New-Object Collections.Generic.List[object]
+        $guardedSkipped = New-Object Collections.Generic.List[object]
         $restart = $false
         if ($Apply) {
-            $levels = switch ($Apply) { 'all' { @('safe', 'review') } 'cis' { @('cis') } default { @('safe') } }
-            $todo = @($results | Where-Object { $_.status -eq 'fail' -and $levels -contains $_.fix -and
+            $levels = switch ($Apply) {
+                'all'  { @('safe', 'review') }
+                'cis'  { @('cis') }
+                'auto' { @('safe') }
+                default { @('safe') }
+            }
+            $candidates = @($results | Where-Object { $_.status -eq 'fail' -and $levels -contains $_.fix -and
                 (-not $Only -or (Test-IdMatch $_.id $_.area $Only)) -and -not (Test-IdMatch $_.id $_.area $Exclude) })
-            $left = @($results | Where-Object { $_.status -eq 'fail' -and $_.fix -eq 'review' -and $Apply -eq 'safe' -and
+            $todo = New-Object Collections.Generic.List[object]
+            foreach ($r in $candidates) {
+                if (-not $ForceWorkloads -and $wlGuards.Contains($r.id)) {
+                    $reason = $wlGuards[$r.id]
+                    $guardedSkipped.Add([pscustomobject]@{ id = $r.id; title = $r.title; reason = $reason })
+                    Write-Log "  skipped $($r.id) (workload guard: $reason; pass -ForceWorkloads to override)"
+                } else {
+                    $todo.Add($r)
+                }
+            }
+            $left = @($results | Where-Object { $_.status -eq 'fail' -and $_.fix -eq 'review' -and ($Apply -eq 'safe' -or $Apply -eq 'auto') -and
                 (-not $Only -or (Test-IdMatch $_.id $_.area $Only)) })
-            Write-Log ("{0}: {1} checks to fix" -f $(if ($DryRun) { '-Apply -DryRun, changing nothing' } else { "-Apply $Apply" }), $todo.Count)
-            $backupFile = Join-Path $BackupDir ('backup-{0}.json' -f (Get-Date).ToString('yyyyMMdd-HHmmss'))
-            $backup = [ordered]@{ created = (Get-Date).ToString('s'); host = $hi.host; agent = "vulnagent-local-harden $VERSION"; changes = @() }
+            Write-Log ("{0}: {1} checks to fix ({2} protected by workload guard)" -f $(if ($DryRun) { "-Apply $Apply -DryRun, changing nothing" } else { "-Apply $Apply" }), $todo.Count, $guardedSkipped.Count)
+            $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+            $backupFile = Join-Path $BackupDir "backup-$stamp.json"
+            $backup = [ordered]@{ created = (Get-Date).ToString('s'); host = $hi.host; workloads = @($hi.workloads); agent = "vulnagent-local-harden $VERSION"; changes = @() }
+            if ($todo.Count -gt 0 -and -not $DryRun) {
+                $snapDir = Export-PreChangeSnapshot $stamp
+                Write-Log "  pre-change policy snapshot saved to $snapDir"
+            }
             foreach ($r in $todo) {
                 if ($DryRun) {
                     Write-Log "  would fix $($r.id) $($r.title)"
                     $changes.Add([pscustomobject]@{ id = $r.id; title = $r.title })
                     continue
                 }
+                $prevBackupCount = @($backup.changes).Count
                 try {
-                    # the backup is written before each change, so it is complete even if the run stops
-                    $backup.changes += [pscustomobject]@{ id = $r.id; title = $r.title; state = $r.state }
+                    # write backup entry before applying so an abrupt crash still has rollback data
+                    $backup.changes = @($backup.changes) + @([pscustomobject]@{ id = $r.id; title = $r.title; state = $r.state })
                     Save-Backup $backupFile $backup
                     Invoke-Fix $r.check $r
                     $changes.Add([pscustomobject]@{ id = $r.id; title = $r.title })
                     if ($r.check.reboot) { $restart = $true }
                     Write-Log "  fixed $($r.id) $($r.title)"
                 } catch {
+                    # roll back the tentative backup entry so failed checks are not left in backup.json
+                    $backup.changes = if ($prevBackupCount -gt 0) { @($backup.changes[0..($prevBackupCount - 1)]) } else { @() }
+                    if (@($backup.changes).Count -gt 0) { Save-Backup $backupFile $backup }
+                    elseif (Test-Path -LiteralPath $backupFile) { Remove-Item -LiteralPath $backupFile -Force -ErrorAction SilentlyContinue }
                     $errs.Add("$($r.id): $($_.Exception.Message)")
                 }
             }
@@ -3564,6 +3744,7 @@ function Invoke-Main {
         $report = [ordered]@{
             agent = "vulnagent-local-harden $VERSION"; generated = (Get-Date).ToString('s'); host = $hi.host; system = $hi
             baseline = (Get-BaselineName $hi); cis_benchmark = $cisName; cis_defender_benchmark = $CisBenchmarks.defender; stig_benchmark = $stigName; also_checked = $alsoChecked; errors = $errs.ToArray(); since_last = $since; restart_needed = $restart
+            workloads = @($hi.workloads); workload_guards = $wlGuards; guarded_skipped = $guardedSkipped.ToArray()
             changes = $changes.ToArray(); undone = $undone
             summary = [ordered]@{ checks = $applicable.Count; passed = $passed; failed = $failed.Count; score = $score
                                   exceptions = @($results | Where-Object { $_.status -eq 'exception' }).Count
@@ -3587,12 +3768,65 @@ function Invoke-Main {
         }
         $bySev = foreach ($s in $counts.Keys) { if ($counts[$s]) { "$s $($counts[$s])" } }
         Write-Log ("{0} of {1} checks pass ({2}%); failed: {3}" -f $passed, $applicable.Count, $score, $(if ($bySev) { $bySev -join ', ' } else { 'none' }))
-        if ($since) { Write-Log ("since the last run: {0} newly failing, {1} {2}" -f @($since.new).Count, @($since.fixed).Count, $(if ($since.incomplete) { 'gone (some checks failed)' } else { 'fixed' })) }
+        if ($since) {
+            Write-Log ("since the last run: {0} newly failing, {1} {2}" -f @($since.new).Count, @($since.fixed).Count, $(if ($since.incomplete) { 'gone (some checks failed)' } else { 'fixed' }))
+            $minRank = if ($SeverityOrder.Contains("$($cfg.alert_min_severity)")) { [int]$SeverityOrder["$($cfg.alert_min_severity)"] } else { 1 }
+            $newAlertable = @($since.new | Where-Object {
+                $r = if ($SeverityOrder.Contains("$($_.severity)")) { [int]$SeverityOrder["$($_.severity)"] } else { 4 }
+                $r -le $minRank
+            })
+            if ($cfg.event_log_alerts -and @($since.new).Count -gt 0) {
+                try {
+                    $msgLines = @("vulnagent-local-harden detected $(@($since.new).Count) newly failing hardening check(s) on $($hi.host):")
+                    foreach ($n in (@($since.new) | Select-Object -First 25)) { $msgLines += "  [$($n.severity)] $($n.title)" }
+                    Write-AppEvent 'vulnagent-local' 4103 'Warning' ($msgLines -join [Environment]::NewLine)
+                } catch { Write-Log "WARN event log alert failed: $($_.Exception.Message)" }
+            }
+            $whUrl = "$($cfg.alert_webhook_url)".Trim()
+            if ($whUrl -and (-not $cfg.alert_on_new_only -or $newAlertable.Count -gt 0)) {
+                try {
+                    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 12288 -bor 3072 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 }
+                    $fmt = "$($cfg.alert_webhook_format)".ToLower()
+                    $whPayload = if ($fmt -eq 'slack' -or $fmt -eq 'discord' -or $fmt -eq 'teams') {
+                        $txt = "vulnagent-local (hardening) on $($hi.host): score $score%, $($newAlertable.Count) newly failing check(s) >= $($cfg.alert_min_severity)."
+                        if ($newAlertable.Count -gt 0) {
+                            $txt += "`n" + ((@($newAlertable | Select-Object -First 10 | ForEach-Object { "- [$($_.severity)] $($_.title)" })) -join "`n")
+                        }
+                        if ($fmt -eq 'discord') { [ordered]@{ content = $txt } } else { [ordered]@{ text = $txt } }
+                    } else {
+                        [ordered]@{
+                            schema_version = '1.1'
+                            source         = 'vulnagent-local'
+                            kind           = 'hardening'
+                            host           = $hi.host
+                            os             = $hi.os
+                            generated      = $report.generated
+                            score          = $score
+                            workloads      = @($hi.workloads)
+                            summary        = $report.summary
+                            new_findings   = $newAlertable
+                            fixed_count    = @($since.fixed).Count
+                        }
+                    }
+                    $headers = @{}
+                    if ($cfg.alert_webhook_headers) {
+                        if ($cfg.alert_webhook_headers -is [Collections.IDictionary]) {
+                            foreach ($k in $cfg.alert_webhook_headers.Keys) { $headers[$k] = "$($cfg.alert_webhook_headers[$k])" }
+                        } elseif ($cfg.alert_webhook_headers.PSObject) {
+                            foreach ($p in $cfg.alert_webhook_headers.PSObject.Properties) { $headers[$p.Name] = "$($p.Value)" }
+                        }
+                    }
+                    $body = ConvertTo-Json -InputObject $whPayload -Depth 8 -Compress
+                    Invoke-RestMethod -Uri $whUrl -Method Post -Body $body -ContentType 'application/json; charset=utf-8' -Headers $headers -TimeoutSec 30 -UseBasicParsing | Out-Null
+                    Write-Log "alert: sent hardening webhook notification ($($newAlertable.Count) new failure(s)) to $whUrl"
+                } catch { Write-Log "WARN hardening webhook alert failed ($whUrl): $($_.Exception.Message)" }
+            }
+        }
         Write-Log "report: $(Join-Path $DataDir 'reports\hardening.html')"
         if ($errs.Count) { return 2 }
         return 0
     } catch {
-        Write-Log "ERROR $($_.Exception.Message)"
+        Write-Log "ERROR $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
         return 3
     }
 }
