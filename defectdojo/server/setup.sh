@@ -3,7 +3,7 @@
 #
 #   sudo ./setup.sh --host dojo.example.local     # HTTPS with a certificate from a local CA
 #   sudo ./setup.sh --host 10.0.0.5 --http        # plain HTTP on 8080 (closed lab networks only)
-#   sudo ./setup.sh --branding                    # apply branding/ (your logo) without anything else
+#   sudo ./setup.sh --branding                    # apply branding/ (the logo) without anything else
 #
 # It writes .env with random secrets (never overwritten), creates the certificate,
 # starts DefectDojo, waits until it answers, and creates the API user "vulnagent" for
@@ -34,7 +34,7 @@ Usage: sudo ./setup.sh [options]
   --no-cve-data      Don't install the daily job that adds CVE data to the findings, now or
                      on later runs (it writes CVE_DATA=false to .env).
   --no-pull          Don't download the images (they were loaded with docker load).
-  --branding         Only apply your logo from branding/ and the hidden menu links, then
+  --branding         Only apply the logo from branding/ and the hidden menu links, then
                      restart the web container (see branding/README.md).
   -h, --help         This help.
 EOF
@@ -157,8 +157,9 @@ install_cve_data() {
 }
 
 # ---------------------------------------------------------------- branding
-# Your logo (branding/logo.svg or logo.png; also symbol.* and favicon.*), and the sidebar
-# links "Support" and "Upgrade to Pro" hidden. DefectDojo has no setting for either, so
+# The logo, symbol and browser tab icon: your files in branding/ (*.svg or *.png), else the
+# VulnAgent ones in branding/default/. And the sidebar links "Support" and "Upgrade to Pro"
+# hidden. DefectDojo has no setting for either, so
 # docker-compose.override.yml mounts these files over the ones in the nginx image.
 OVERRIDE=docker-compose.override.yml
 OVERRIDE_MARK="# written by setup.sh from branding/"
@@ -176,19 +177,28 @@ png_to_svg() {
 }
 
 apply_branding() {
-    local gen=branding/.generated mounts="" f src image before after
+    local gen=branding/.generated mounts="" f dir src image before after
     mkdir -p branding "$gen"
     chmod 755 branding "$gen"
     image="${DD_IMAGE_REGISTRY:-docker.io}/defectdojo/defectdojo-nginx:$DD_VERSION"
     before=$(cat "$gen/applied" 2>/dev/null || true)
     for f in logo symbol favicon; do
-        src=""
-        if [ -f "branding/$f.svg" ]; then src="branding/$f.svg"
-        elif [ -f "branding/$f.png" ]; then png_to_svg "branding/$f.png" "$gen/$f.svg"; src="$gen/$f.svg"
+        src=""; dir=branding
+        if [ ! -f "branding/$f.svg" ] && [ ! -f "branding/$f.png" ]; then
+            [ "${BRANDING_VULNAGENT:-true}" = true ] || continue
+            dir=branding/default
+        fi
+        if [ -f "$dir/$f.svg" ]; then src="$dir/$f.svg"
+        elif [ -f "$dir/$f.png" ]; then png_to_svg "$dir/$f.png" "$gen/$f.svg"; src="$gen/$f.svg"
         fi
         [ -n "$src" ] || continue
         chmod 644 "$src"
         mounts="$mounts      - ./$src:$STATIC/img/$f.svg:ro\n"
+        # the report cover page (logo) and old browsers (favicon) load the .png
+        if [ "$f" != symbol ] && [ -f "$dir/$f.png" ]; then
+            chmod 644 "$dir/$f.png"
+            mounts="$mounts      - ./$dir/$f.png:$STATIC/img/$f.png:ro\n"
+        fi
         echo "   $f: $src"
     done
     if [ "${BRANDING_HIDE_SUPPORT:-true}" = true ]; then
@@ -331,6 +341,8 @@ DD_ADMIN_PASSWORD=$adminpw
 # look: hide the sidebar links "Support" and "Upgrade to Pro", DefectDojo's Pro banner and
 # "Book a Pro demo" link, and its GitHub star prompt. Your logo: see branding/README.md.
 BRANDING_HIDE_SUPPORT=true
+# the VulnAgent logo where branding/ has no logo of yours; false = DefectDojo's own
+BRANDING_VULNAGENT=true
 DD_OS_MESSAGE_ENABLED=False
 DD_GITHUB_STAR_PROMPT_ENABLED=False
 

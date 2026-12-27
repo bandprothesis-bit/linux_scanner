@@ -9,7 +9,7 @@ A ready-to-run DefectDojo for the Linux and Windows agents: one folder, one comm
 - **CVE data on every finding:** a daily job marks which vulnerabilities attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft (see [CVE data](#cve-data)).
 - **Images from Docker Hub.** DefectDojo's file pulls through `registry.defectdojo.com`, which logs each pull with your IP address for DefectDojo's sales contact.
 - **Ready for production use:** health checks, restart after a reboot, log rotation, and `backup.sh` and `restore.sh`.
-- **Your logo, no Pro promotions:** put your logo in `branding/`. The sidebar links *Support* and *Upgrade to Pro*, the Pro banner and the GitHub star prompt are hidden (see [Your logo and menu](#your-logo-and-menu)).
+- **VulnAgent logo, no Pro promotions:** the VulnAgent logo replaces DefectDojo's. To show your own, put it in `branding/`. The sidebar links *Support* and *Upgrade to Pro*, the Pro banner and the GitHub star prompt are hidden (see [Your logo and menu](#your-logo-and-menu)).
 
 ## What you need
 
@@ -180,6 +180,8 @@ The `initializer` container applies the database changes before DefectDojo start
 
 DefectDojo has no setting for its logo, and its sidebar always shows *Support* and *Upgrade to Pro*. `setup.sh` changes both by mounting files over the ones in the web container, with a `docker-compose.override.yml` that it writes itself.
 
+Without files of your own it shows the VulnAgent logo from `branding/default/`. To use yours:
+
 1. Put your logo in `branding/` as `logo.svg` or `logo.png` (the wide logo, shown 20 pixels high in the header and on the login page). Optionally add `symbol.svg`/`.png` (the square logo in the footer) and `favicon.svg`/`.png` (the browser tab). A PNG is wrapped into an SVG automatically. To take the logo from an older DefectDojo server where it was set up by hand:
 
    ```bash
@@ -198,13 +200,14 @@ What is hidden, and how to bring it back:
 
 | Item | Hidden by | To show it again |
 |---|---|---|
+| DefectDojo's own logo | the files in `branding/`, or else in `branding/default/` | `BRANDING_VULNAGENT=false` in `.env`, without files of your own in `branding/`, then `./setup.sh --branding` |
 | Sidebar links *Support* and *Upgrade to Pro* | a CSS rule in a copy of `datatables-dd.css` | `BRANDING_HIDE_SUPPORT=false` in `.env`, then `./setup.sh --branding` |
 | Pro banner and *Book a Pro demo* in the user menu | `DD_OS_MESSAGE_ENABLED=False` | set it to `True` in `.env`, then `docker compose up -d` |
 | GitHub star prompt | `DD_GITHUB_STAR_PROMPT_ENABLED=False` | set it to `True` in `.env`, then `docker compose up -d` |
 
 *Findings → AI-Agents* is added by `setup.sh` as well: it lists the open findings with the tag `ai-agent`. So is *Machines* on the dashboard: the number of assets that the signed-in user may see. To remove both, put a `#` before the `_include(...)` line in `extra_settings/local_settings.py`, then run `sudo ./setup.sh`. They are added again to each DefectDojo version at start, so an upgrade needs nothing extra.
 
-The links are only hidden: the support page still opens if someone types its address. Your files stay out of git (see `.gitignore`), and `backup.sh` saves them. If a `docker-compose.override.yml` of your own already exists, `setup.sh` leaves it alone and prints the lines to add to it. Details: [branding/README.md](branding/README.md).
+The links are only hidden: the support page still opens if someone types its address. Your own files stay out of git (see `.gitignore`), and `backup.sh` saves them. If a `docker-compose.override.yml` of your own already exists, `setup.sh` leaves it alone and prints the lines to add to it. Details: [branding/README.md](branding/README.md).
 
 ## Your own certificate
 
@@ -258,6 +261,7 @@ Install Docker on that server from your own package mirror first; `--install-doc
 | `DD_PORT`, `DD_TLS_PORT` | Published ports, 8080 and 8443. The redirect from 8080 always points to 8443. |
 | `DD_ADMIN_*` | The admin account, created on the first start only. |
 | `BRANDING_HIDE_SUPPORT` | `true` (default): hide the sidebar links *Support* and *Upgrade to Pro*. See [Your logo and menu](#your-logo-and-menu). |
+| `BRANDING_VULNAGENT` | `true` (default): show the VulnAgent logo where `branding/` has no file of yours. `false`: DefectDojo's own. |
 | `DD_OS_MESSAGE_ENABLED`, `DD_GITHUB_STAR_PROMPT_ENABLED` | `False` (default here; DefectDojo's own default is `True`): no Pro banner, *Book a Pro demo* link or GitHub star prompt. |
 | `CVE_DATA` | `true` (default): install the daily job that adds CVE data. See [CVE data](#cve-data). |
 | `DD_DATABASE_PASSWORD`, `DD_SECRET_KEY`, `DD_CREDENTIAL_AES_256_KEY` | Secrets. Don't change them after the first start: the database password is set once, and the AES key decrypts stored credentials. |
