@@ -82,6 +82,11 @@ if ($PSVersionTable.PSVersion.Major -lt 5) {
 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072  # TLS 1.2
 
+# "<organization name>" copied from the instructions without filling it in
+foreach ($o in @(@('Url', $Url), @('ProductType', $ProductType), @('ProductName', $ProductName))) {
+    if ($o[1] -match '[<>]') { throw "-$($o[0]) still has a placeholder: $($o[1]). Put your own value there, without < and >." }
+}
+
 # 1. agent and hardening script, from this folder or from next to -Source
 function Install-Script([string]$Name, [string]$Target, [string]$Marker) {
     $local = if ($PSScriptRoot) { Join-Path $PSScriptRoot $Name } else { '' }
@@ -114,7 +119,7 @@ New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "could not restrict access to $DataDir (icacls exit $LASTEXITCODE)" }
 
 $cfg = [ordered]@{
-    _comment             = 'vulnagent for Windows -> DefectDojo. See WINDOWS.md for all options.'
+    _comment             = 'vulnagent for Windows -> DefectDojo. See windows/README.md for all options.'
     url                  = ''
     api_token            = ''
     product_type         = 'Windows servers'
@@ -136,6 +141,11 @@ if ($ProductType) { $cfg.product_type = $ProductType }
 if ($ProductName) { $cfg.product_name = $ProductName }
 if ($Insecure) { $cfg.verify_tls = $false }
 if ($NoAiScan) { $cfg.include_ai_agents = $false }
+if ([string]::IsNullOrWhiteSpace($cfg.product_type) -or $cfg.product_type -match '[<>]') {
+    Write-Warning "The DefectDojo organization (product_type) in $Conf is '$($cfg.product_type)'. Using 'Windows servers' instead; for another one, run this again with -ProductType."
+    $cfg.product_type = 'Windows servers'
+}
+if ([string]::IsNullOrWhiteSpace($cfg.product_name) -or $cfg.product_name -match '[<>]') { $cfg.product_name = '{host}' }
 if (-not $cfg.url) { throw 'Pass the DefectDojo address: -Url http://<dojo-server>:8080' }
 if (-not $cfg.api_token) {
     if (-not [Environment]::UserInteractive) { throw 'Pass the API token with -Token or $env:DD_API_TOKEN' }
