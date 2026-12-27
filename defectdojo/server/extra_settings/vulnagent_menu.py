@@ -1,16 +1,20 @@
-"""Three changes to DefectDojo's pages, for which it has no setting:
+"""Four changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - "Machines" on the dashboard: how many assets the signed-in user may see.
 - No text at the bottom of the pages (version, documentation, license and copyright lines), only
   the logo. DefectDojo's license still applies: README.md links to it.
+- The date of the last scan as the status of the agents' engagements. DefectDojo never ends an
+  engagement that keeps receiving scans, so it would say "In Progress" for ever. Only the text on
+  the pages changes: the engagement stays active, and the API still says "In Progress".
 
 They are made in memory each time DefectDojo starts, to the page templates of the version that
 is running, and Django finds them before DefectDojo's own. If a later version changes a page so
 that there is no place for a change, that part stays as DefectDojo ships it.
 
 setup.sh loads this file from local_settings.py. DefectDojo's settings run it in their own
-scope, which is where TEMPLATES comes from. Django also imports it as a module, for machines().
+scope, which is where TEMPLATES comes from. Django also imports it as a module, for machines()
+and engagement_status().
 """
 import os
 import re
@@ -60,6 +64,52 @@ def machines(request):
     return {"vulnagent_machines": count}
 
 
+AGENT_USER = "vulnagent"  # setup.sh creates it; whoever uploads first is the engagement's lead
+
+
+def engagement_status(engagement):
+    """Template filter: "Scanned Dec. 27, 2026" for an agent's engagement, else its own status.
+
+    A status that somebody set by hand (On Hold, Completed, ...) stays as it is."""
+    status = getattr(engagement, "status", "")
+    try:
+        if (status != "In Progress" or engagement.engagement_type != "CI/CD"
+                or engagement.lead is None or engagement.lead.username != AGENT_USER):
+            return status
+        # each upload moves the end of its test to the date of the scan
+        scans = [t.target_end for t in engagement.test_set.all() if t.target_end]
+        if not scans:
+            return status
+        from django.utils import formats, timezone  # noqa: PLC0415
+        last = max(scans)
+        return "Scanned " + formats.date_format(timezone.localtime(last) if timezone.is_aware(last) else last, "DATE_FORMAT")
+    except (ImportError, AttributeError, TypeError) as e:  # a later version changed this
+        print(f"vulnagent_menu: can't tell the last scan of an engagement: {e!r}", file=sys.stderr)
+        return status
+
+
+# the pages that show an engagement's status
+STATUS_PAGES = ("dojo/engagement.html", "dojo/engagements_all.html", "dojo/view_eng.html",
+                "dojo/simple_search.html", "dojo/engagement_pdf_report.html")
+
+
+def _status_pages(directory):
+    """The pages above with engagement_status() in place of the plain status."""
+    status = re.compile(r"\{\{ *((?:test\.)?(?:e|eng|engagement))\.status *\}\}")
+    pages = {}
+    for name in STATUS_PAGES:
+        try:
+            with open(os.path.join(directory, name), encoding="utf-8") as f:
+                page, found = status.subn(r"{{ \1|vulnagent_status }}", f.read())
+        except OSError:
+            found = 0
+        if found:
+            pages[name] = page
+        else:
+            print(f"vulnagent_menu: no engagement status found in this DefectDojo's {name}", file=sys.stderr)
+    return pages
+
+
 def _add(templates):
     # the link is a copy of the one to "Risk Accepted Findings", so it looks the same
     beside = re.compile(
@@ -81,11 +131,13 @@ def _add(templates):
             print("vulnagent_menu: no text found in this DefectDojo's footer", file=sys.stderr)
         if page != shipped:
             pages["base.html"] = page
+        pages.update(_status_pages(templates[0]["DIRS"][0]))
         options = templates[0]["OPTIONS"]
         loaders = options["loaders"]
         if loaders[0][0] == "django.template.loaders.cached.Loader":  # always, except in debug mode
             loaders = loaders[0][1]
         options["context_processors"].append("dojo.settings.vulnagent_menu.machines")
+        options.setdefault("builtins", []).append("dojo.settings.vulnagent_menu")  # for the filter
         loaders.insert(0, ("django.template.loaders.locmem.Loader", pages))
     except (OSError, LookupError, TypeError, AttributeError) as e:
         print(f"vulnagent_menu: nothing added to DefectDojo's pages: {e!r}", file=sys.stderr)
@@ -93,3 +145,10 @@ def _add(templates):
 
 if "TEMPLATES" in globals():
     _add(TEMPLATES)  # noqa: F821
+else:
+    try:
+        from django.template import Library
+        register = Library()
+        register.filter("vulnagent_status", engagement_status)
+    except ImportError:  # the tests run without Django
+        pass
