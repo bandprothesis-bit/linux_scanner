@@ -112,6 +112,7 @@ Run these in the folder, as root.
 | Let the agents upload into another organization | `./setup.sh --organization "Site B servers"` (created if missing) |
 | Replace the agents' API key | `./setup.sh --new-agent-token` (the old one stops working) |
 | New server certificate (it lasts 825 days) | `./setup.sh --renew-cert` |
+| Set up emails, or send a test email | `./email.sh`, `./email.sh --test` (see [Email notifications](#email-notifications)) |
 | Apply a new logo from `branding/` | `./setup.sh --branding` |
 
 DefectDojo restarts by itself after a reboot.
@@ -132,6 +133,39 @@ It only downloads complete lists, so nothing about your machines leaves the netw
 
 The job has its own user on the server (`enrich-dojo`, without any rights) and its own DefectDojo user (`vulnagent-enrich`), which can only work in the organizations that the agents upload into.
 
+## Email notifications
+
+DefectDojo sends no emails until you tell it which mail server to use:
+
+```bash
+sudo ./email.sh
+```
+
+It asks for the mail server, the sign-in, the sender and the recipient, then sends a test email. The password isn't shown while you type it. Nothing is changed unless the mail server accepts the test email. Then the sign-in is stored in `.env`, and DefectDojo restarts, which takes about a minute.
+
+| Mail server | What to enter |
+|---|---|
+| Company mail server or relay | Its name and port. Many accept mail from known servers without a user name: leave it empty, and ask the administrator to allow this server's IP address. If a relay inside your network has no certificate from a public CA, answer `none` for the encryption. That works only without a user name. |
+| Microsoft 365, relay (no password) | Your domain's MX name, for example `contoso-com.mail.protection.outlook.com`, port 25, `starttls`, no user name. It needs a static public IP address and [a connector for it](https://learn.microsoft.com/exchange/mail-flow-best-practices/how-to-set-up-a-multifunction-device-or-application-to-send-email-using-microsoft-365-or-office-365#configure-an-ip-address-based-connector-for-smtp-relay) in the Exchange admin center. |
+| Microsoft 365, mailbox and password | `smtp.office365.com`, port 587. Only for now: Microsoft switches password sign-in off [from the end of January 2027](https://techcommunity.microsoft.com/blog/exchange/reminder-smtp-auth-basic-authentication-will-be-disabled-by-default-soon/4583078). An administrator can exempt a mailbox until March 31, 2027. |
+| Gmail, Google Workspace | `smtp.gmail.com`, port 587, the full address, and an [app password](https://support.google.com/accounts/answer/185833) instead of the normal one. App passwords need 2-Step Verification, and an organization can turn them off. |
+
+Use a separate mailbox for this, not a personal one: its password is in `.env`, and in every backup.
+
+These emails go to the address you entered:
+- **After a scan:** the new, reactivated and closed findings, with their severity and links, most severe first. A scan that changed nothing sends no email.
+- **When a risk acceptance expires,** or is about to.
+- **When a finding passes its deadline (SLA):** one email per machine, every morning, from 3 days before to 7 days after the deadline. This is off at first. To switch it on, tick *Enable Notify SLA's Breach for active Findings* in *Configuration → System Settings*. DefectDojo's bell then shows an alert for each of these findings too.
+
+DefectDojo can't limit the emails to one severity. To choose other events, open *Configuration → Notifications* and select the scope *System*. For several recipients use a group address, or let each person tick *mail* in their own notification settings: they get emails about the machines they may see, at the address in their DefectDojo profile.
+
+| To do this | Run |
+|---|---|
+| Send another test email | `./email.sh --test`, or `./email.sh --test name@example.com` |
+| Change the server, password, sender or recipient | `./email.sh` again |
+| Stop all emails and remove the password from `.env` | `./email.sh --off` |
+| See why an email didn't arrive | `docker compose logs --tail 200 celeryworker` |
+
 ## Backups
 
 ```bash
@@ -141,7 +175,7 @@ sudo ./backup.sh
 This writes `backups/<date>-<time>/` while DefectDojo keeps running:
 - `database.dump`: the PostgreSQL database.
 - `media.tar.gz`: uploaded files.
-- `config.tar.gz`: `.env` with the secrets, the certificates, the CA and your logo (`branding/`).
+- `config.tar.gz`: `.env` with the secrets (and the mail password), the certificates, the CA and your logo (`branding/`).
 - `VERSION`: the DefectDojo version.
 
 Backups older than 14 days are deleted (`--keep 30` to change that). `--dir /mnt/backup` writes them somewhere else.
@@ -264,6 +298,7 @@ Install Docker on that server from your own package mirror first; `--install-doc
 | `BRANDING_VULNAGENT` | `true` (default): show the VulnAgent logo where `branding/` has no file of yours. `false`: DefectDojo's own. |
 | `DD_OS_MESSAGE_ENABLED`, `DD_GITHUB_STAR_PROMPT_ENABLED` | `False` (default here; DefectDojo's own default is `True`): no Pro banner, *Book a Pro demo* link or GitHub star prompt. |
 | `CVE_DATA` | `true` (default): install the daily job that adds CVE data. See [CVE data](#cve-data). |
+| `DD_EMAIL_URL` | The mail server and its password, written by `./email.sh`. See [Email notifications](#email-notifications). |
 | `DD_DATABASE_PASSWORD`, `DD_SECRET_KEY`, `DD_CREDENTIAL_AES_256_KEY` | Secrets. Don't change them after the first start: the database password is set once, and the AES key decrypts stored credentials. |
 
 Python settings that have no variable go into `extra_settings/` (see the README there).

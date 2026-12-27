@@ -1,5 +1,6 @@
 # secrets and data written by setup.sh and backup.sh
 .env
+.env.*
 ca/
 defectdojo-ca.crt
 certs/
