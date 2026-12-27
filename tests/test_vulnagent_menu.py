@@ -16,6 +16,25 @@ MENU = os.path.join(os.path.dirname(__file__), "..", "defectdojo", "server", "ex
 ACCEPTED = """    <a href="{% url 'accepted_findings' %}" class="x y">{% trans "Risk Accepted Findings" %}</a>\n"""
 ACTIVE = """    <a href="{% url 'active_engagements' %}" class="x">{% trans "Active Engagements" %}</a>\n"""
 OTHERS = """    <a href="{% url 'all_engagements' %}" class="x">{% trans "All" %}</a>\n    <a href="{% url 'dev_env' %}">Env</a>\n"""
+MENU_ENDPOINTS = """  <div x-data="{ open: false }">
+    <a href="{% url 'endpoint' %}" @click.prevent="open = !open"
+       class="x">
+      <span>{% trans "Endpoints" %}</span>
+    </a>
+    <div x-show="open">
+      <a href="{% url 'endpoint' %}">All</a>
+      <a href="{% url 'vulnerable_endpoints' %}">Vulnerable</a>
+      {% if request.user.is_superuser %}
+        <a href="{% url 'endpoint_migrate' %}">Migrate</a>
+      {% endif %}
+    </div>
+  </div>
+"""
+ENDPOINTS_LINK = """  <a href="{% url 'vulnerable_endpoints' %}" class="flex items-center gap-3 px-4 py-2 transition-colors" style="padding-inline-end: 0">
+      <i class="fa-solid fa-sitemap w-5 text-center flex-shrink-0"></i>
+      <span class="truncate">{% trans "Vulnerable Endpoints" %}</span>
+  </a>
+"""
 LOGO = """  <p>\n    <a href="/"><img src="symbol.svg"/></a>\n  </p>\n"""
 FOOTER = "{% block footer %}\n<footer>\n" + LOGO + "%s</footer>\n{% endblock %}\n<p>below</p>\n"
 TEXT = """  <p class="mt-2">{% dojo_version %}</p>\n  <p>\n    Licensed under <a href="x">BSD</a>.\n  </p>\n"""
@@ -55,21 +74,31 @@ def load(page, status=STATUS, endpoints=ENDPOINTS):
 
 class MenuTest(unittest.TestCase):
     def test_adds_link_after_risk_accepted(self):
-        loaders, processors, log = load("before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + "after\n" + FOOTER.replace("%s", TEXT))
+        loaders, processors, log = load("before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + "after\n" + MENU_ENDPOINTS + FOOTER.replace("%s", TEXT))
         self.assertEqual(loaders[0][0], "django.template.loaders.locmem.Loader")
         self.assertEqual(loaders[0][1]["base.html"], "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
-            """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + FOOTER.replace("%s", ""))
+            """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + ENDPOINTS_LINK + FOOTER.replace("%s", ""))
         self.assertIn("vulnagent_machines", loaders[0][1]["dojo/dashboard.html"])
         self.assertEqual(loaders[1:], ["filesystem", "app_directories"])
         self.assertEqual(processors, ["other", "dojo.settings.vulnagent_menu.machines",
                                       "dojo.settings.vulnagent_menu.critical_machines"])
         self.assertEqual(log, "")
 
+    def test_replaces_the_endpoints_menu_with_one_link(self):
+        other = MENU_ENDPOINTS.replace("endpoint", "finding")  # the menus next to it stay
+        page = load(other + MENU_ENDPOINTS + other)[0][0][1]["base.html"]
+        self.assertTrue(page.startswith(other) and page.endswith(other))
+        link = page[len(other):-len(other)]
+        self.assertEqual(re.findall(r"url '(\w+)'", link), ["vulnerable_endpoints"])
+        self.assertIn("Vulnerable Endpoints", link)
+        self.assertNotIn("<div", link)
+
     def test_leaves_an_unknown_menu_alone(self):
         loaders, _, log = load("another menu\n")
         self.assertNotIn("base.html", loaders[0][1])
         self.assertIn("no place for AI-Agents", log)
         self.assertIn("no other entries found", log)
+        self.assertIn("no Endpoints menu found", log)
         self.assertIn("no text found", log)
 
     def test_removes_the_footer_text_without_a_known_menu(self):
@@ -114,6 +143,27 @@ class MenuTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as log:
             self.assertIsNone(module["critical_machines"](None)["vulnagent_critical_machines"]())
         self.assertIn("can't list", log.getvalue())
+
+    def test_renames_the_organizations(self):
+        labels = types.ModuleType("dojo.organization.labels")
+        labels.labels = {"org.all_label": "All Organizations", "org.key": "Key Asset", "org.x": "Organization '%(name)s'"}
+        functional = types.ModuleType("django.utils.functional")
+        functional.lazy = lambda f, _: f
+        with mock.patch.dict(sys.modules, {"dojo.organization.labels": labels, "django.utils.functional": functional, **{
+                n: types.ModuleType(n) for n in ("dojo", "dojo.organization", "django", "django.utils")}}):
+            runpy.run_path(MENU)["rename_organizations"]()
+        self.assertEqual(labels.labels, {"org.all_label": "All Groups", "org.key": "Key Asset", "org.x": "Group '%(name)s'"})
+
+    def test_rename_failure_does_not_stop_the_start(self):
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            runpy.run_path(MENU)["rename_organizations"]()
+        self.assertIn("can't rename", log.getvalue())
+
+    def test_is_the_first_app(self):
+        scope = {"TEMPLATES": [], "INSTALLED_APPS": ("django.contrib.auth", "dojo")}
+        with contextlib.redirect_stderr(io.StringIO()):
+            scope = runpy.run_path(MENU, init_globals=scope)
+        self.assertEqual(scope["INSTALLED_APPS"], ("dojo.settings.vulnagent_menu", "django.contrib.auth", "dojo"))
 
     def test_replaces_the_status_on_the_pages(self):
         pages = load("")[0][0][1]
