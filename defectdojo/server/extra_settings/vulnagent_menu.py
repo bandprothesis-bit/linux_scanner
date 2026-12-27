@@ -1,11 +1,13 @@
-"""Two additions to DefectDojo's pages, for which it has no setting:
+"""Three changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - "Machines" on the dashboard: how many assets the signed-in user may see.
+- No text at the bottom of the pages (version, documentation, license and copyright lines), only
+  the logo. DefectDojo's license still applies: README.md links to it.
 
-They are added in memory each time DefectDojo starts, to the page templates of the version that
+They are made in memory each time DefectDojo starts, to the page templates of the version that
 is running, and Django finds them before DefectDojo's own. If a later version changes a page so
-that there is no place for an addition, that page stays as DefectDojo ships it.
+that there is no place for a change, that part stays as DefectDojo ships it.
 
 setup.sh loads this file from local_settings.py. DefectDojo's settings run it in their own
 scope, which is where TEMPLATES comes from. Django also imports it as a module, for machines().
@@ -63,14 +65,22 @@ def _add(templates):
     beside = re.compile(
         r"""^([ \t]*)<a href="\{% url 'accepted_findings' %\}"([^>\n]*)>[^\n]*</a>[ \t]*\n""", re.M)
     link = r"""\g<0>\1<a href="{% url 'open_findings' %}?tags=ai-agent"\2>AI-Agents</a>""" + "\n"
+    # every paragraph of the footer, except the one with the logo
+    footer = re.compile(r"\{% block footer %\}.*?\{% endblock %\}", re.S)
+    text = re.compile(r"[ \t]*<p\b[^>]*>(?:(?!</p>|<img\b).)*</p>[ \t]*\n?", re.S)
     pages = {"dojo/dashboard.html": DASHBOARD}
     try:
         with open(os.path.join(templates[0]["DIRS"][0], "base.html"), encoding="utf-8") as f:
-            page, found = beside.subn(link, f.read(), count=1)
-        if found:
-            pages["base.html"] = page
-        else:
+            shipped = f.read()
+        page, found = beside.subn(link, shipped, count=1)
+        if not found:
             print("vulnagent_menu: no place for AI-Agents in this DefectDojo's menu", file=sys.stderr)
+        with_text = page
+        page = footer.sub(lambda m: text.sub("", m[0]), page, count=1)
+        if page == with_text:
+            print("vulnagent_menu: no text found in this DefectDojo's footer", file=sys.stderr)
+        if page != shipped:
+            pages["base.html"] = page
         options = templates[0]["OPTIONS"]
         loaders = options["loaders"]
         if loaders[0][0] == "django.template.loaders.cached.Loader":  # always, except in debug mode

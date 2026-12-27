@@ -3,6 +3,6 @@ settings at every start, to change settings that have no environment variable. S
 DefectDojo's documentation on `local_settings.py`. This README itself is ignored.
 
 `setup.sh` creates `local_settings.py` if it is missing and adds a line that loads
-`vulnagent_menu.py`, which puts *AI-Agents* in the Findings menu and *Machines* on the dashboard. Your own settings in that
-file stay. After a change here, run `sudo ./setup.sh`: it restarts DefectDojo when these files
+`vulnagent_menu.py`, which puts *AI-Agents* in the Findings menu and *Machines* on the dashboard, and removes the text
+at the bottom of the pages. Your own settings in that file stay. After a change here, run `sudo ./setup.sh`: it restarts DefectDojo when these files
 are newer than what it runs with.
