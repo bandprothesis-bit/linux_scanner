@@ -252,7 +252,7 @@ PY
         chmod 644 "$f"
     fi
     chmod 644 extra_settings/vulnagent_menu.py
-    echo "   Findings menu: AI-Agents; Engagements menu: Active Engagements only; dashboard: Machines, no weekly activity; browser tab: VulnAgent; footer: only the logo; engagements: date of the last scan"
+    echo "   Findings menu: AI-Agents; Engagements menu: Active Engagements only; dashboard: Machines, no weekly activity; browser tab: VulnAgent; footer: only the logo; engagements: date of the last scan; Findings Groups: report for each group"
 }
 
 # DefectDojo reads extra_settings/ only when it starts. Is the running one older than the files?
