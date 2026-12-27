@@ -113,6 +113,7 @@ $OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
 $DataDir = Join-Path $env:ProgramData 'vulnagent'
 if (-not $ConfigPath) { $ConfigPath = Join-Path $DataDir 'defectdojo.json' }
 $LogFile = Join-Path $DataDir 'vulnagent.log'
+$UploadRecord = Join-Path $DataDir 'uploads.json'
 
 $DefaultConfig = [ordered]@{
     url                          = ''                 # http://dojo.example.local:8080
@@ -1400,6 +1401,19 @@ public static class VulnagentTrustAll {
     [VulnagentTrustAll]::Enable()
 }
 
+# The DefectDojo test that this machine uploaded into last time, per server, asset, engagement and
+# test title. It proves that an asset is this machine's own after somebody moved it to another
+# organization: the name alone doesn't, because another machine there can have the same one.
+function Get-UploadRecord {
+    $known = @{}
+    try {
+        if (Test-Path $UploadRecord) {
+            foreach ($p in (Get-Content -Path $UploadRecord -Raw | ConvertFrom-Json).PSObject.Properties) { $known[$p.Name] = $p.Value }
+        }
+    } catch { Write-Log "cannot read ${UploadRecord}: $($_.Exception.Message)" }
+    $known
+}
+
 # into the engagement and test given: the vulnerability scan and the AI agent scan each have their own
 function Send-ToDefectDojo($Cfg, $HostInfo, $Doc, [bool]$Incomplete, [string]$Engagement, [string]$TestTitle, [string]$FilePrefix) {
     $base = "$($Cfg.url)".TrimEnd('/')
@@ -1428,30 +1442,48 @@ function Send-ToDefectDojo($Cfg, $HostInfo, $Doc, [bool]$Incomplete, [string]$En
         version                     = $VERSION
     }
     $json = ConvertTo-Json -InputObject $Doc -Depth 8 -Compress
-    $mp = New-Multipart $fields "$FilePrefix-$($HostInfo.host).json" ([Text.Encoding]::UTF8.GetBytes($json))
+    $known = Get-UploadRecord
+    $key = $base, $product, $fields.engagement_name, $fields.test_title -join '|'
+    $moved = $false
     $req = @{
-        Uri = "$base/api/v2/reimport-scan/"; Method = 'Post'; Body = $mp.body; ContentType = $mp.type
+        Uri = "$base/api/v2/reimport-scan/"; Method = 'Post'
         Headers = @{ Authorization = "Token $tok"; Accept = 'application/json' }
         UseBasicParsing = $true; TimeoutSec = [int]$Cfg.timeout; UserAgent = "vulnagent-win/$VERSION"
     }
     if (-not $Cfg.verify_tls) {
         if ($PSVersionTable.PSVersion.Major -ge 6) { $req.SkipCertificateCheck = $true } else { Enable-TrustAllCertificates }
     }
-    try {
-        $r = Invoke-WebRequest @req
-    } catch {
-        $resp = $_.Exception.Response
-        if ($resp) {
+    while ($true) {
+        $mp = New-Multipart $fields "$FilePrefix-$($HostInfo.host).json" ([Text.Encoding]::UTF8.GetBytes($json))
+        $req.Body = $mp.body; $req.ContentType = $mp.type
+        try {
+            $r = Invoke-WebRequest @req
+            break
+        } catch {
+            $resp = $_.Exception.Response
+            if (-not $resp) { throw "cannot reach DefectDojo at ${base}: $($_.Exception.Message)" }
             $code = [int]$resp.StatusCode
             $detail = $_.ErrorDetails.Message
             if (-not $detail -and $resp -is [Net.HttpWebResponse]) {
                 try { $detail = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } catch { }
             }
-            $hint = @{ 401 = ' (wrong API token?)'; 403 = ' (the token user may not upload into this organization: run ./setup.sh --organization on the DefectDojo server)'
-                       400 = ' (check that the user may create products)' }[$code]
-            throw "DefectDojo returned HTTP $code$hint`n$(Get-Clip "$detail" 2000)"
+            $conflict = $code -eq 400 -and "$detail" -match 'conflict with the supplied product type'
+            if ($conflict -and -not $moved -and $known[$key]) {
+                # moved to another organization: name the test of the last upload instead of the organization
+                $moved = $true
+                $fields.Remove('product_type_name')
+                $fields['test'] = $known[$key]
+                continue
+            }
+            $hint = @{ 401 = ' (wrong API token?)'; 403 = ' (the token user may not upload into this organization: run ./setup.sh --organization on the DefectDojo server)' }[$code]
+            if ($moved -and $code -eq 403) {
+                $hint = " (asset '$product' was moved to another organization, where the token user may not upload: run ./setup.sh --organization with the name of that organization on the DefectDojo server)"
+            } elseif ($conflict -or ($moved -and $code -eq 400)) {
+                $hint = " (asset '$product' is not in the organization '$($Cfg.product_type)'. If this machine was moved, set product_type in defectdojo.json to its new organization. If it is another machine with the same name, set another product_name)"
+            }
+            # on one line, so that a search for ERROR in the log shows the reason too
+            throw "DefectDojo returned HTTP $code${hint}: $(Get-Clip ("$detail" -replace '\s+', ' ').Trim() 2000)"
         }
-        throw "cannot reach DefectDojo at ${base}: $($_.Exception.Message)"
     }
     $content = $r.Content
     if ($content -is [byte[]]) { $content = [Text.Encoding]::UTF8.GetString($content) }
@@ -1464,6 +1496,11 @@ function Send-ToDefectDojo($Cfg, $HostInfo, $Doc, [bool]$Incomplete, [string]$En
         }
     }
     $testId = if ($res -and $res.test_id) { $res.test_id } elseif ($res) { $res.test } else { '?' }
+    if ($moved) { Write-Log "asset '$product' is no longer in the organization '$($Cfg.product_type)': uploaded to it in its new organization" }
+    if ("$testId" -match '^\d+$' -and "$($known[$key])" -ne "$testId") {
+        $known[$key] = $testId
+        try { Write-JsonFile $UploadRecord $known } catch { Write-Log "cannot write ${UploadRecord}: $($_.Exception.Message)" }
+    }
     Write-Log ("uploaded to DefectDojo product '{0}' (test {1}){2}" -f $product, $testId,
                $(if ($stats) { ': ' + ($stats -join ', ') } else { '' }))
 }
