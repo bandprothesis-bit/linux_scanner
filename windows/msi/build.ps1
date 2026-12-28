@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Run on Windows with the .NET SDK 8 or later (https://dotnet.microsoft.com/download).
-    The package gets the version of ..\vulnagent-win.ps1.
+    The package gets the version of ..\vulnagent-win.ps1, unless -Version is given.
 
     With -CertificateThumbprint, signs the scripts inside the package and the package itself with the code signing
     certificate from the certificate store (also one on a token). Needs signtool.exe from the Windows SDK. The
@@ -19,6 +19,7 @@
 [CmdletBinding()]
 param(
     [string]$Output = (Join-Path $PSScriptRoot 'out'),
+    [string]$Version,
     [string]$CertificateThumbprint,
     [string]$TimestampServer = 'http://timestamp.digicert.com'
 )
@@ -42,9 +43,14 @@ try {
         }
         $scripts = $signed
     }
-    & dotnet build (Join-Path $PSScriptRoot 'vulnagent.wixproj') -c Release -o $Output "-p:ScriptDir=$((Resolve-Path $scripts).Path)" --nologo
+    $options = @("-p:ScriptDir=$((Resolve-Path $scripts).Path)")
+    if ($Version) { $options += "-p:AgentVersion=$Version" }
+    & dotnet build (Join-Path $PSScriptRoot 'vulnagent.wixproj') -c Release -o $Output --no-incremental --nologo @options
     if ($LASTEXITCODE -ne 0) { throw "the build failed (exit $LASTEXITCODE)" }
     $msi = Join-Path $Output 'vulnagent.msi'
+    # WiX makes a folder for the language of strings.wxl
+    Move-Item (Join-Path $Output 'en-US\vulnagent.msi') $msi -Force
+    Remove-Item (Join-Path $Output 'en-US') -Recurse
     if ($thumb) {
         & $signtool.FullName sign /sha1 $thumb /fd SHA256 /tr $TimestampServer /td SHA256 /d vulnagent $msi
         if ($LASTEXITCODE -ne 0) { throw "could not sign $msi (exit $LASTEXITCODE)" }

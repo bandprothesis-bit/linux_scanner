@@ -23,8 +23,7 @@ jobs:
         run: |
           windows/msi/build.ps1 -Output out
           # the same package with a higher version, to test an update
-          dotnet build windows/msi/vulnagent.wixproj -c Release -o next -p:AgentVersion=99.0.0 --nologo --no-incremental
-          if ($LASTEXITCODE) { exit 1 }
+          windows/msi/build.ps1 -Output next -Version 99.0.0
           Copy-Item next/vulnagent.msi out/next.msi
           Copy-Item (Get-ChildItem windows/msi/actions/obj -Recurse -Filter VulnagentSetup.dll | Select-Object -First 1).FullName out/
       - uses: actions/upload-artifact@v7
