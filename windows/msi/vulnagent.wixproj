@@ -13,8 +13,9 @@
     <DefineConstants>Version=$(AgentVersion);ScriptDir=$(ScriptDir)</DefineConstants>
     <!-- actions\ is a project of its own -->
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <!-- ICE61: the same version may replace itself, so that a rebuilt package installs over the earlier one -->
-    <SuppressIces>ICE61</SuppressIces>
+    <!-- ICE61: the same version may replace itself, so that a rebuilt package installs over the earlier one.
+         ICE40: REINSTALLMODE is set on purpose, see Package.wxs -->
+    <SuppressIces>ICE61;ICE40</SuppressIces>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Package.wxs;Dialogs.wxs" />

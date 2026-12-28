@@ -30,7 +30,8 @@ function Invoke-Msi([string]$Name, [string]$Arguments) {
 function Get-Config { Get-Content $Conf -Raw | ConvertFrom-Json }
 function Get-Task([string]$Name = 'vulnagent') { Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue }
 function Get-Entries {
-    @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'vulnagent' })
+    @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { $_.GetValue('DisplayName') -eq 'vulnagent' } |
+        ForEach-Object { [pscustomobject]@{ DisplayVersion = $_.GetValue('DisplayVersion') } })
 }
 function Test-Trusted {
     $ca = New-Object Security.Cryptography.X509Certificates.X509Certificate2 "$Work\defectdojo-ca.crt"

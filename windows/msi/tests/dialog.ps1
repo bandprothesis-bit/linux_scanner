@@ -12,19 +12,21 @@ function Find-All($Root, $Prop, $Value, $Scope = 'Descendants') {
 }
 # a window of the installer (or a message box) that holds a button with this name
 function Wait-Button([string]$Button, [string]$Text = '', [int]$Seconds = 60) {
+    $seen = ''
     foreach ($i in 1..($Seconds * 4)) {
         foreach ($w in $AE::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
             try {
                 if ($w.Current.Name -notmatch '^vulnagent') { continue }
                 $b = Find-All $w $AE::NameProperty $Button | Where-Object { $_.Current.IsEnabled } | Select-Object -First 1
-                $all = (Find-All $w $AE::ControlTypeProperty ([Windows.Automation.ControlType]::Text) | ForEach-Object { $_.Current.Name }) -join "`n"
+                $all = ($w.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join "`n"
+                $seen = "$($w.Current.Name): $all"
                 if ($b -and (-not $Text -or $all -match $Text)) { return @{ window = $w; button = $b; text = $all } }
             } catch { }
         }
         Start-Sleep -Milliseconds 250
     }
     Save-Screen 'missing'
-    throw "no window with the button '$Button' $Text"
+    throw "no window with the button '$Button' $Text; last seen: $seen"
 }
 function Save-Screen([string]$Name) {
     Start-Sleep -Milliseconds 600

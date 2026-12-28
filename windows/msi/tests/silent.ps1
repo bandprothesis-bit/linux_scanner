@@ -80,7 +80,9 @@ try {
 
     $rc = Invoke-Msi 'uninstall' "/x `"$NextMsi`""
     Check 'uninstalls' ($rc -eq 0 -and -not (Get-Entries))
-    Check '... scripts, tasks, registry and authority are gone' (-not (Test-Path $BinDir) -and -not (Get-Task) -and -not (Get-Task 'vulnagent-hardening') -and -not (Test-Path HKLM:\SOFTWARE\vulnagent) -and -not (Test-Trusted))
+    Check '... the scripts are gone' (-not (Test-Path $BinDir))
+    Check '... the tasks are gone' (-not (Get-Task) -and -not (Get-Task 'vulnagent-hardening'))
+    Check '... the registry values and the authority are gone' (-not (Test-Path HKLM:\SOFTWARE\vulnagent) -and -not (Test-Trusted))
     Check '... the config with the key is gone, the logs stay' (-not (Test-Path $Conf) -and (Test-Path "$DataDir\vulnagent.log"))
 } finally { Stop-Mock }
 if ($script:Failed) { Write-Host "$script:Failed checks failed"; exit 1 }

@@ -52,7 +52,11 @@
       <Directory Id="INSTALLDIR" Name="vulnagent">
         <Component Id="Scan"><File Id="Scan" Source="$(ScriptDir)\vulnagent-win.ps1" /></Component>
         <Component Id="Harden"><File Id="Harden" Source="$(ScriptDir)\vulnagent-harden.ps1" /></Component>
-        <Component Id="Setup"><File Id="Setup" Source="$(ScriptDir)\install.ps1" /></Component>
+        <Component Id="Setup">
+          <File Id="Setup" Source="$(ScriptDir)\install.ps1" />
+          <!-- also a folder that install.ps1 made before there was an MSI -->
+          <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
+        </Component>
       </Directory>
     </StandardDirectory>
     <Feature Id="Agent" Title="vulnagent" AllowAbsent="no">
