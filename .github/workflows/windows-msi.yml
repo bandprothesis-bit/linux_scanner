@@ -1,0 +1,66 @@
+name: Windows MSI
+
+on:
+  pull_request:
+    paths: ['windows/*.ps1', 'windows/msi/**', '.github/workflows/windows-msi.yml']
+  push:
+    branches: [defectdojo]
+    paths: ['windows/*.ps1', 'windows/msi/**', '.github/workflows/windows-msi.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build
+        shell: pwsh
+        run: |
+          windows/msi/build.ps1 -Output out
+          # the same package with a higher version, to test an update
+          dotnet build windows/msi/vulnagent.wixproj -c Release -o next -p:AgentVersion=99.0.0 --nologo
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item next/vulnagent.msi out/next.msi
+          Copy-Item (Get-ChildItem windows/msi/actions/obj -Recurse -Filter VulnagentSetup.dll | Select-Object -First 1).FullName out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vulnagent-msi
+          path: |
+            out/vulnagent.msi
+            out/next.msi
+            out/VulnagentSetup.dll
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        test: [silent, dialog]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: vulnagent-msi, path: windows/msi/actions/built }
+      - name: Test
+        shell: powershell
+        run: |
+          $m = (Resolve-Path windows\msi\actions\built).Path
+          $a = @{ Msi = "$m\vulnagent.msi" }
+          if ('${{ matrix.test }}' -eq 'silent') { $a.NextMsi = "$m\next.msi" }
+          & windows\msi\tests\${{ matrix.test }}.ps1 @a
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.test }}-${{ matrix.os }}
+          path: |
+            windows/msi/tests/work/*.log
+            windows/msi/tests/work/uploads.jsonl
+            windows/msi/tests/work/screenshots/

@@ -1,0 +1,83 @@
+<!-- Welcome, settings, ready, progress, done. The settings dialog is ours, the others are WiX's. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Fragment>
+    <WixVariable Id="WixUIBannerBmp" Value="images\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="images\dialog.bmp" />
+
+    <UI Id="VulnagentUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Property Id="WixUI_Mode" Value="Minimal" />
+      <ProgressText Action="ApplySettings" Message="Saving the settings and creating the scheduled tasks" />
+      <ProgressText Action="RemoveSettings" Message="Removing the settings and the scheduled tasks" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+
+      <Dialog Id="SettingsDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.WelcomeEulaDlgBannerBitmap)" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="290" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Connect to DefectDojo" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Where this computer sends its scan results" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="ServerLabel" Type="Text" X="20" Y="56" Width="330" Height="12" Text="&amp;Server IP address or name:" />
+        <Control Id="Server" Type="Edit" X="20" Y="69" Width="330" Height="17" Property="SERVER" Text="{255}" />
+        <Control Id="GroupLabel" Type="Text" X="20" Y="96" Width="330" Height="12" Text="&amp;Group in DefectDojo, for example Windows servers:" />
+        <Control Id="Group" Type="Edit" X="20" Y="109" Width="330" Height="17" Property="GROUP" Text="{255}" />
+        <Control Id="KeyLabel" Type="Text" X="20" Y="136" Width="330" Height="12" Text="API &amp;key:" />
+        <Control Id="Key" Type="Edit" X="20" Y="149" Width="330" Height="17" Property="APIKEY" Password="yes" Text="{255}" />
+        <Control Id="KeyHelp" Type="Text" X="20" Y="170" Width="330" Height="22" NoPrefix="yes" Hidden="yes"
+                 Text="Print it on the DefectDojo server with: sudo ./setup.sh --agent-token" ShowCondition="NOT SAVED_SERVER" />
+        <Control Id="KeySaved" Type="Text" X="20" Y="170" Width="330" Height="22" NoPrefix="yes" Hidden="yes"
+                 Text="Leave it empty to keep the key that is already saved on this computer." ShowCondition="SAVED_SERVER" />
+        <Control Id="Insecure" Type="CheckBox" X="20" Y="200" Width="330" Height="17" Property="INSECURE" CheckBoxValue="1"
+                 Text="&amp;Don't check the server's certificate (not recommended)" />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="WelcomeDlg" Condition="NOT Installed" />
+          <Publish Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <!-- asks the server, and says what is wrong. VA_OK is 1 when all is well, or the person goes on anyway. -->
+          <Publish Event="DoAction" Value="CheckConnection" Order="1" />
+          <!-- show what the check corrected when the person comes back -->
+          <Publish Property="SERVER" Value="[SERVER]" Order="2" />
+          <Publish Property="GROUP" Value="[GROUP]" Order="3" />
+          <Publish Property="WIXUI_EXITDIALOGOPTIONALTEXT" Order="4"
+                   Value="The first scan runs in the background now. In 5 to 15 minutes this computer appears in DefectDojo, in the group [GROUP]. Log: C:\ProgramData\vulnagent\vulnagent.log" />
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="5" Condition="VA_OK = &quot;1&quot;" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- installing or updating -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="SettingsDlg" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="SettingsDlg" Order="1" Condition="NOT Installed OR WixUI_InstallMode = &quot;Change&quot;" />
+      <!-- opened again on a computer that has it: Change asks for the settings again -->
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="ChangeButton" Property="WixUI_InstallMode" Value="Change" Order="1" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="ChangeButton" Event="NewDialog" Value="SettingsDlg" Order="2" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT (WixUI_InstallMode = &quot;Change&quot;)" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+
+      <InstallUISequence>
+        <Show Dialog="WelcomeDlg" Before="ProgressDlg" Condition="NOT Installed" />
+      </InstallUISequence>
+    </UI>
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>

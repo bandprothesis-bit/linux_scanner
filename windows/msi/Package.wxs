@@ -1,0 +1,84 @@
+<!-- The vulnagent package for Windows. See README.md. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="vulnagent" Manufacturer="VulnAgent" Version="$(Version)" UpgradeCode="7D1A9E0B-5C0F-4E55-9C2B-6F2C1B7A4E31"
+           Scope="perMachine" InstallerVersion="500" Compressed="yes">
+    <SummaryInformation Description="vulnagent for Windows: vulnerability, hardening and AI agent scan, reports to DefectDojo" />
+    <!-- The old version goes inside the same transaction: when the new one fails, the old one stays. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of vulnagent is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- The scripts have no version number, and Windows Installer keeps such a file when it was changed after it was
+         created. "a" replaces it anyway: files that install.ps1 put there, or that somebody edited. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <!-- What the person installing gives, in the dialog or on the command line -->
+    <Property Id="SERVER" Secure="yes" />
+    <Property Id="GROUP" Secure="yes" />
+    <Property Id="APIKEY" Secure="yes" Hidden="yes" />
+    <Property Id="INSECURE" Secure="yes" />
+    <Property Id="CACERT" Secure="yes" />
+    <Property Id="SCANTIME" Secure="yes" />
+    <Property Id="NOHARDENING" Secure="yes" />
+    <Property Id="NOAISCAN" Secure="yes" />
+    <Property Id="NOFIRSTSCAN" Secure="yes" />
+    <Property Id="PURGE" Secure="yes" />
+    <!-- set by the dialog: the checkbox as 0 or 1, and the authority that the person agreed to trust -->
+    <Property Id="VA_INSECURE" Secure="yes" />
+    <Property Id="VA_CA" Secure="yes" />
+    <!-- the data of ApplySettings holds the API key -->
+    <Property Id="ApplySettings" Hidden="yes" />
+
+    <!-- An earlier installation, to fill in the dialog. The API key is never read back. -->
+    <Property Id="SAVED_SERVER"><RegistrySearch Id="SavedServer" Root="HKLM" Key="SOFTWARE\vulnagent" Name="Url" Type="raw" /></Property>
+    <Property Id="SAVED_GROUP"><RegistrySearch Id="SavedGroup" Root="HKLM" Key="SOFTWARE\vulnagent" Name="Group" Type="raw" /></Property>
+    <Property Id="SAVED_INSECURE"><RegistrySearch Id="SavedInsecure" Root="HKLM" Key="SOFTWARE\vulnagent" Name="Insecure" Type="raw" /></Property>
+    <SetProperty Action="FillServer" Id="SERVER" Value="[SAVED_SERVER]" After="AppSearch" Sequence="ui" Condition="NOT SERVER AND SAVED_SERVER" />
+    <SetProperty Action="FillGroup" Id="GROUP" Value="[SAVED_GROUP]" After="AppSearch" Sequence="ui" Condition="NOT GROUP AND SAVED_GROUP" />
+    <SetProperty Action="FillInsecure" Id="INSECURE" Value="1" After="AppSearch" Sequence="ui" Condition="NOT INSECURE AND SAVED_INSECURE = &quot;#1&quot;" />
+
+    <!-- Windows Server 2012 is 6.2. Its PowerShell is older than 5.1 until WMF 5.1 is installed. -->
+    <Launch Condition="Installed OR (VersionNT64 &gt;= 602)" Message="vulnagent needs Windows 10, Windows Server 2012 or later (64-bit)." />
+    <Property Id="POWERSHELLVERSION"><RegistrySearch Id="PowerShell" Root="HKLM" Key="SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine" Name="PowerShellVersion" Type="raw" /></Property>
+    <Launch Condition="Installed OR (POWERSHELLVERSION &gt;= &quot;5.1&quot;)"
+            Message="vulnagent needs Windows PowerShell 5.1. On Windows Server 2012 and 2012 R2, install Windows Management Framework 5.1 from Microsoft first." />
+
+    <!-- "Installed apps" -->
+    <Icon Id="vulnagent.ico" SourceFile="images\vulnagent.ico" />
+    <Property Id="ARPPRODUCTICON" Value="vulnagent.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/bandprothesis-bit/linux_scanner/tree/defectdojo/windows" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLDIR" Name="vulnagent">
+        <Component Id="Scan"><File Id="Scan" Source="$(ScriptDir)\vulnagent-win.ps1" /></Component>
+        <Component Id="Harden"><File Id="Harden" Source="$(ScriptDir)\vulnagent-harden.ps1" /></Component>
+        <Component Id="Setup"><File Id="Setup" Source="$(ScriptDir)\install.ps1" /></Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Agent" Title="vulnagent" AllowAbsent="no">
+      <ComponentRef Id="Scan" />
+      <ComponentRef Id="Harden" />
+      <ComponentRef Id="Setup" />
+    </Feature>
+
+    <!-- actions\Actions.cs -->
+    <Binary Id="Actions" SourceFile="$(var.actions.TargetDir)VulnagentSetup.CA.dll" />
+    <CustomAction Id="CheckConnection" BinaryRef="Actions" DllEntry="CheckConnection" Execute="immediate" Return="check" />
+    <CustomAction Id="PrepareSettings" BinaryRef="Actions" DllEntry="PrepareSettings" Execute="immediate" Return="check" />
+    <CustomAction Id="UndoSettings" BinaryRef="Actions" DllEntry="UndoSettings" Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="ApplySettings" BinaryRef="Actions" DllEntry="ApplySettings" Execute="deferred" Impersonate="no" Return="check" HideTarget="yes" />
+    <CustomAction Id="StartFirstScan" BinaryRef="Actions" DllEntry="StartFirstScan" Execute="commit" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RemoveSettings" BinaryRef="Actions" DllEntry="RemoveSettings" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="RemoveSettings" Value="PURGE=[PURGE]" Before="RemoveSettings" Sequence="execute" Condition="PURGE" />
+    <InstallExecuteSequence>
+      <Custom Action="PrepareSettings" After="CostFinalize" Condition="NOT (REMOVE ~= &quot;ALL&quot;)" />
+      <!-- an update leaves the settings of the old version alone -->
+      <Custom Action="RemoveSettings" Before="RemoveFiles" Condition="REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="UndoSettings" After="InstallFiles" Condition="NOT (REMOVE ~= &quot;ALL&quot;)" />
+      <Custom Action="ApplySettings" After="UndoSettings" Condition="NOT (REMOVE ~= &quot;ALL&quot;)" />
+      <Custom Action="StartFirstScan" After="ApplySettings" Condition="NOT (REMOVE ~= &quot;ALL&quot;) AND NOT NOFIRSTSCAN" />
+    </InstallExecuteSequence>
+
+    <UIRef Id="VulnagentUI" />
+  </Package>
+</Wix>
