@@ -49,10 +49,13 @@ namespace Vulnagent.Setup
                                 + "openssl x509 -noout -fingerprint -sha256 -in /opt/defectdojo/defectdojo-ca.crt"
                                 + "\n\nAre they the same? With Yes, this computer will trust this authority from now on.";
                     if (Show(text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return ActionResult.Success;
+                    // remembered, so that a wrong key doesn't bring this question up again
                     trusted = r.Authority;
+                    session["VA_CA"] = Convert.ToBase64String(trusted.RawData);
                     r = Server.Check(session["SERVER"], key, session["GROUP"], false, trusted, session.Log);
-                    if (r.Answer != Answer.Failed) session["VA_CA"] = Convert.ToBase64String(trusted.RawData);
                 }
+                // an authority agreed to for another address, before the address was changed
+                if ((r.Answer == Answer.Ok || r.Answer == Answer.Warning) && r.Authority == null) session["VA_CA"] = "";
                 if (r.Answer == Answer.Warning || r.Answer == Answer.Failed)
                 {
                     if (Show(r.Message + "\n\nInstall anyway?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)

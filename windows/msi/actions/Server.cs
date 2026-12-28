@@ -20,7 +20,7 @@ namespace Vulnagent.Setup
         public Answer Answer;
         public string Message = "";
         public string Group;                 // spelled as on the server
-        public X509Certificate2 Authority;   // the CA the server presented, when Windows doesn't trust it yet
+        public X509Certificate2 Authority;   // UntrustedCertificate: the CA the server presented. Ok, Warning: the CA it needs, if Windows doesn't trust it yet
     }
 
     public static class Server
@@ -76,7 +76,7 @@ namespace Vulnagent.Setup
                     // an update that keeps the saved key: this dialog can't read it, so only the address is checked
                     int code;
                     Get(url + "/api/v2/", null, tls, out code);
-                    return new CheckResult { Answer = Answer.Ok, Group = group };
+                    return new CheckResult { Answer = Answer.Ok, Group = group, Authority = tls.Used };
                 }
                 int status;
                 string body = Get(url + "/api/v2/user_profile/", key, tls, out status);
@@ -90,7 +90,7 @@ namespace Vulnagent.Setup
                     warnings.Add("This API key belongs to the administrator '" + Text(user, "username") + "'. It is saved on every computer, and whoever gets hold of it can change or delete everything in DefectDojo.\n\n"
                                + "Use the key of the user vulnagent instead. Print it on the DefectDojo server with:\nsudo ./setup.sh --agent-token");
                 group = CheckGroup(url, key, group, tls, warnings, log);
-                return new CheckResult { Answer = warnings.Count > 0 ? Answer.Warning : Answer.Ok, Message = string.Join("\n\n", warnings), Group = group };
+                return new CheckResult { Answer = warnings.Count > 0 ? Answer.Warning : Answer.Ok, Message = string.Join("\n\n", warnings), Group = group, Authority = tls.Used };
             }
             catch (WebException e)
             {
@@ -137,6 +137,7 @@ namespace Vulnagent.Setup
         {
             public bool Insecure;
             public X509Certificate2 Trusted;
+            public X509Certificate2 Used;        // Trusted, when the certificate needed it
             public X509Certificate2 Untrusted;
             public string Problem;
 
@@ -155,14 +156,12 @@ namespace Vulnagent.Setup
                 // everything the server sent, to find the authority at the top. setup.sh sends its CA along.
                 var sent = chain.ChainPolicy.ExtraStore.Cast<X509Certificate2>()
                                 .Concat(chain.ChainElements.Cast<X509ChainElement>().Select(e => e.Certificate)).ToList();
-                if (Trusted != null && Verifies(cert, Trusted, sent)) return true;
+                if (Trusted != null && Verifies(cert, Trusted, sent)) { Used = Trusted; return true; }
                 var root = sent.Concat(new[] { cert }).FirstOrDefault(c => c.Subject == c.Issuer && Verifies(cert, c, sent));
-                if (root != null && Trusted == null) Untrusted = new X509Certificate2(root.RawData);
+                if (root != null) Untrusted = new X509Certificate2(root.RawData);
                 else
-                    Problem = Trusted != null
-                        ? "The server's certificate was not issued by the certificate authority in the file that was given."
-                        : "The server's certificate is not trusted on this computer, is expired, or its certificate authority is unknown.\n\n"
-                          + "Give the certificate of its authority to the installer:\nmsiexec /i vulnagent.msi CACERT=C:\\path\\ca.crt";
+                    Problem = "The server's certificate is not trusted on this computer, is expired, or its certificate authority is unknown.\n\n"
+                            + "Give the certificate of its authority to the installer:\nmsiexec /i vulnagent.msi CACERT=C:\\path\\ca.crt";
                 return false;
             }
 
