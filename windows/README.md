@@ -27,6 +27,10 @@ Each machine becomes its own DefectDojo asset in the organization **Windows serv
 
 Defender antivirus signature updates are ignored. Non-security updates are left out unless you turn on `include_non_security_updates`.
 
+## Install with the MSI
+
+**[vulnagent.msi](msi/README.md)** asks for the server's IP address, the group and the API key, checks them, and installs everything below. It suits Intune and SCCM too, and has a normal uninstall. The rest of this page installs the same agent with scripts.
+
 ## Install on one server
 
 You need the DefectDojo address and an API v2 key, the same ones the Linux machines use. With the server from [defectdojo/server](../defectdojo/server/README.md), that is `https://<dojo-server>:8443` and the key `setup.sh` printed for the user `vulnagent`. Trust its CA on the machine first, or the upload fails with a certificate error: `Import-Certificate -FilePath .\defectdojo-ca.crt -CertStoreLocation Cert:\LocalMachine\Root` (for many machines, use Group Policy; see [Connect the agents](../defectdojo/server/README.md#connect-the-agents)).
@@ -61,12 +65,13 @@ Installer options:
 | `-ProductName "{short}"` | Name the asset by computer name instead of the full DNS name. |
 | `-At 22:00` | Change the time of the daily run. |
 | `-Insecure` | Accept a self-signed HTTPS certificate on DefectDojo. Better: import your internal CA into the server's *Trusted Root Certification Authorities*. |
+| `-CheckCertificate` | Check the certificate again after an earlier `-Insecure`. |
 | `-NoRun` | Don't run the first scan now. |
 | `-NoHardening` | Don't install the hardening script and task (removes them if they were installed before). |
 | `-NoAiScan` | No AI agent scan: sets `include_ai_agents` to `false` in the config. |
 | `-Uninstall` (`-Purge`) | Remove the task and agent. Add `-Purge` to also delete the config and reports. |
 
-Running the installer again updates the agent and keeps the config.
+Running the installer again updates the agent and keeps the config and the time of the daily run.
 
 ## Install on many servers
 
