@@ -37,7 +37,7 @@ function Save-Screen([string]$Name) {
     $img.Save((Join-Path $shots ('{0:00}-{1}.png' -f $script:n, $Name)))
 }
 # BM_CLICK without waiting: a button can open a message box, which would block the call
-Add-Type -Namespace T -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+Add-Type -Namespace T -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);'
 function Click($Found) { [void][T.Win]::PostMessage([IntPtr]$Found.button.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 500 }
 function Set-Fields($Found, [string[]]$Values) {
     # enabled again once the message box is gone
@@ -48,7 +48,9 @@ function Set-Fields($Found, [string[]]$Values) {
     [void][T.Win]::SetForegroundWindow([IntPtr]$Found.window.Current.NativeWindowHandle)
     for ($i = 0; $i -lt $edits.Count; $i++) {
         if ($null -eq $Values[$i]) { continue }
-        $edits[$i].SetFocus(); Start-Sleep -Milliseconds 200
+        $r = $edits[$i].Current.BoundingRectangle
+        [void][T.Win]::SetCursorPos([int]($r.Left + 20), [int]($r.Top + $r.Height / 2))
+        [T.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [T.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300
         [Windows.Forms.SendKeys]::SendWait('^a{DEL}'); [Windows.Forms.SendKeys]::SendWait($Values[$i]); Start-Sleep -Milliseconds 200
     }
 }
