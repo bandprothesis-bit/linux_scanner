@@ -1,0 +1,6 @@
+<!-- Texts of WiX's own pages that say something else here -->
+<WixLocalization Culture="en-US" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="MaintenanceTypeDlgChangeText" Value="Change the server, the group or the API key." />
+  <String Id="MaintenanceTypeDlgRepairText" Value="Put back missing or changed files and scheduled tasks. Keeps the settings." />
+  <String Id="MaintenanceTypeDlgRemoveText" Value="Remove vulnagent from this computer. Logs and reports stay." />
+</WixLocalization>

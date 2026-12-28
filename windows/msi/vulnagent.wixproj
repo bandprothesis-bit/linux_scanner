@@ -11,7 +11,7 @@
     <!-- build.ps1 passes the folder with the signed copies here -->
     <ScriptDir Condition="'$(ScriptDir)' == ''">$(MSBuildThisFileDirectory)..</ScriptDir>
     <DefineConstants>Version=$(AgentVersion);ScriptDir=$(ScriptDir)</DefineConstants>
-    <!-- actions\ is a project of its own -->
+    <!-- actions\ is a project of its own. strings.wxl is found by itself. -->
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <!-- ICE61: the same version may replace itself, so that a rebuilt package installs over the earlier one.
          ICE40: REINSTALLMODE is set on purpose, see Package.wxs -->
