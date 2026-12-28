@@ -46,7 +46,7 @@ try {
     Check "only SYSTEM and Administrators read the config ($acl)" (-not ($acl | Where-Object { $_ -notin 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators' }))
     Check 'the authority is trusted' (Test-Trusted)
     Check 'both tasks run at 22:15' ((Get-Task).Triggers[0].StartBoundary -match 'T22:15' -and (Get-Task 'vulnagent-hardening').Triggers[0].StartBoundary -match 'T22:15')
-    Check 'one entry in Installed apps' ((Get-Entries).Count -eq 1)
+    Check 'one entry in Installed apps' (@(Get-Entries).Count -eq 1)
 
     # the first scan and hardening check started by themselves and report with the certificate checked
     $want = 'vulnagent', 'ai-agents', 'hardening'
@@ -65,11 +65,12 @@ try {
     [IO.File]::WriteAllText($Conf, '{ broken')
     $rc = Invoke-Msi 'failing-update' "/i `"$NextMsi`" NOFIRSTSCAN=1"
     Check 'an update that fails ends with an error' ($rc -eq 1603)
-    Check '... and keeps the old version' ((Get-Entries).Count -eq 1 -and (Get-Entries)[0].DisplayVersion -notmatch '^99\.' -and (Test-Path "$BinDir\vulnagent-win.ps1") -and (Get-Task))
+    Check '... and keeps the old version' (@(Get-Entries).Count -eq 1 -and @(Get-Entries)[0].DisplayVersion -notmatch '^99\.' -and (Test-Path "$BinDir\vulnagent-win.ps1") -and (Get-Task))
     [IO.File]::WriteAllText($Conf, ($good -replace '"product_type":\s*"Windows 11"', '"product_type": "Moved here"'))
+    Remove-ItemProperty HKLM:\SOFTWARE\vulnagent -Name Url, Group   # as after an installation with an older install.ps1
     $rc = Invoke-Msi 'update' "/i `"$NextMsi`" NOFIRSTSCAN=1 NOHARDENING=1"
     $c = Get-Config
-    Check 'updates without asking for the settings' ($rc -eq 0 -and (Get-Entries).Count -eq 1 -and (Get-Entries)[0].DisplayVersion -match '^99\.')
+    Check 'updates without asking for the settings' ($rc -eq 0 -and @(Get-Entries).Count -eq 1 -and @(Get-Entries)[0].DisplayVersion -match '^99\.')
     Check '... and keeps key, server, edited group and time' ($c.api_token -ceq $Key -and $c.url -ceq 'https://127.0.0.1:8443' -and $c.product_type -ceq 'Moved here' -and (Get-Task).Triggers[0].StartBoundary -match 'T22:15')
     Check 'NOHARDENING=1 removes the hardening task' (-not (Get-Task 'vulnagent-hardening'))
     $rc = Invoke-Msi 'older' "/i `"$Msi`""

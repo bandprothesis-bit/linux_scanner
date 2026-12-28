@@ -40,8 +40,11 @@ function Save-Screen([string]$Name) {
 Add-Type -Namespace T -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
 function Click($Found) { [void][T.Win]::PostMessage([IntPtr]$Found.button.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 500 }
 function Set-Fields($Found, [string[]]$Values) {
-    $edits = @(Find-All $Found.window $AE::IsKeyboardFocusableProperty $true | Where-Object { $_.Current.ClassName -match 'Edit' } | Sort-Object { $_.Current.BoundingRectangle.Top })
-    if ($edits.Count -ne $Values.Count) { throw "expected $($Values.Count) fields, found $($edits.Count)" }
+    # enabled again once the message box is gone
+    foreach ($i in 1..40) { if ($Found.button.Current.IsEnabled -and $Found.window.Current.IsEnabled) { break }; Start-Sleep -Milliseconds 250 }
+    $all = @($Found.window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition))
+    $edits = @($all | Where-Object { $_.Current.ClassName -match 'Edit' } | Sort-Object { $_.Current.BoundingRectangle.Top })
+    if ($edits.Count -ne $Values.Count) { throw "expected $($Values.Count) fields, found $($edits.Count) in: $(($all | ForEach-Object { $_.Current.ClassName }) -join ', ')" }
     [void][T.Win]::SetForegroundWindow([IntPtr]$Found.window.Current.NativeWindowHandle)
     for ($i = 0; $i -lt $edits.Count; $i++) {
         if ($null -eq $Values[$i]) { continue }
