@@ -16,7 +16,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - name: Build
         shell: pwsh
@@ -27,7 +27,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item next/vulnagent.msi out/next.msi
           Copy-Item (Get-ChildItem windows/msi/actions/obj -Recurse -Filter VulnagentSetup.dll | Select-Object -First 1).FullName out/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vulnagent-msi
           path: |
@@ -45,9 +45,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: vulnagent-msi, path: windows/msi/actions/built }
       - name: Test
         shell: powershell
@@ -56,7 +56,7 @@ jobs:
           $a = @{ Msi = "$m\vulnagent.msi" }
           if ('${{ matrix.test }}' -eq 'silent') { $a.NextMsi = "$m\next.msi" }
           & windows\msi\tests\${{ matrix.test }}.ps1 @a
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ${{ matrix.test }}-${{ matrix.os }}
