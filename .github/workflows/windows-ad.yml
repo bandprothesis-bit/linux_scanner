@@ -1,0 +1,25 @@
+name: Windows AD check
+
+on:
+  pull_request:
+    paths: ['windows/pingcastle/**', '.github/workflows/windows-ad.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # with a stand-in for PingCastle: its license doesn't allow it to be part of this repository
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Test
+        shell: powershell
+        run: windows\pingcastle\tests\test.ps1

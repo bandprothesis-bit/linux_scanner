@@ -23,6 +23,8 @@ The same nightly run also finds the **AI agents** on each machine (coding agents
 
 An administrator can also start a scan, the security updates, a restart or the hardening check **from the machine's page in DefectDojo**. See [Actions from DefectDojo](#actions-from-defectdojo).
 
+For **Active Directory** itself, one computer per domain can also run PingCastle every week and report the domain's weak points. See [Active Directory check](pingcastle/README.md).
+
 Without DefectDojo, use [vulnagent-local](../windows-local/README.md): the same checks, with the reports kept on each machine.
 
 Each machine becomes its own DefectDojo asset in the organization **Windows servers** (DefectDojo 3 calls products *assets* and product types *organizations*; the API and the settings keep the old names). Fixed findings close automatically, new ones are added, and notes and risk acceptances are kept, the same as on Linux.
