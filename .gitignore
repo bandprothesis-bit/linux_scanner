@@ -5,4 +5,3 @@ windows/msi/**/bin/
 windows/msi/**/obj/
 windows/msi/out/
 windows/msi/tests/work/
-windows/pingcastle/tests/work/
