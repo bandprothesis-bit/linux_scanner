@@ -1,0 +1,44 @@
+name: Temporary measurement of scheduled tasks
+on:
+  push:
+    branches: [claude/project-thread-6n944r]
+    paths: ['.github/workflows/tmp-task-timing.yml']
+permissions: {}
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - shell: powershell
+        run: |
+          wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true
+          $who = New-ScheduledTaskPrincipal -UserId SYSTEM -LogonType ServiceAccount -RunLevel Highest
+          $t0 = Get-Date
+          Set-Content C:\t.cmd 'echo %1 %time%>>C:\t.log'
+          function Add($name, $trigger, [bool]$catchUp) {
+              $s = New-ScheduledTaskSettingsSet -StartWhenAvailable:$catchUp -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+              Register-ScheduledTask $name -Action (New-ScheduledTaskAction -Execute cmd.exe -Argument "/c C:\t.cmd $name") -Trigger $trigger -Principal $who -Settings $s -Force | Out-Null
+              "{0,-22} registered {1:HH:mm:ss} next run {2:HH:mm:ss}" -f $name, (Get-Date), (Get-ScheduledTaskInfo $name).NextRunTime
+          }
+          function Daily($from) {
+              $d = New-ScheduledTaskTrigger -Daily -At $from
+              $d.Repetition = (New-ScheduledTaskTrigger -Once -At $from -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+              $d
+          }
+          # the turn after registration comes in 60, 150 or 240 seconds
+          foreach ($in in 60, 150, 240) {
+              $next = $t0.AddSeconds($in)
+              $phase = [int](($next - $next.Date).TotalSeconds) % 300
+              $midnight = $t0.Date.AddSeconds($phase)
+              Add "midnight-$in" (Daily $midnight) $true
+              Add "midnight-nocatch-$in" (Daily $midnight) $false
+              Add "soon-$in" (Daily $next) $true
+              Add "yesterday-$in" (Daily $midnight.AddDays(-1)) $true
+          }
+          while (((Get-Date) - $t0).TotalMinutes -lt 17) { Start-Sleep 5 }
+          Get-Content C:\t.log | Group-Object { ($_ -split ' ')[0] } | Sort-Object Name | ForEach-Object { "{0,-22} {1}" -f $_.Name, (($_.Group | ForEach-Object { ($_ -split '\s+')[1] }) -join '  ') }
+          '--- events of midnight-60'
+          Get-WinEvent -LogName Microsoft-Windows-TaskScheduler/Operational -Oldest | Where-Object { $_.Message -match '\\midnight-60"' } | ForEach-Object { "{0:HH:mm:ss.f} {1} {2}" -f $_.TimeCreated, $_.Id, ($_.Message -replace '\s+', ' ') }
