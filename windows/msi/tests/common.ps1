@@ -38,6 +38,7 @@ function Test-Trusted {
     Test-Path "Cert:\LocalMachine\Root\$($ca.Thumbprint)"
 }
 # what the agent asked for (take) and reported (result)
+# use it as @(Get-Actions ...): in Windows PowerShell 5.1 a single object has no Count
 function Get-Actions([string]$Step) {
     @(Get-Content "$Work\actions.jsonl" -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.step -eq $Step })
 }
@@ -50,9 +51,9 @@ function Wait-For([int]$Seconds, [scriptblock]$Test) {
 function Invoke-ActionTask([string[]]$Waiting) {
     [void](Wait-For 120 { (Get-Task 'vulnagent-actions').State -ne 'Running' })
     [IO.File]::WriteAllLines("$Work\waiting.txt", $Waiting)
-    $before = (Get-Actions 'take').Count
+    $before = @(Get-Actions 'take').Count
     Start-ScheduledTask 'vulnagent-actions'
-    [void](Wait-For 60 { (Get-Actions 'take').Count -gt $before -or (Get-Task 'vulnagent-actions').State -ne 'Running' })
+    [void](Wait-For 60 { @(Get-Actions 'take').Count -gt $before -or (Get-Task 'vulnagent-actions').State -ne 'Running' })
     [void](Wait-For 600 { (Get-Task 'vulnagent-actions').State -ne 'Running' })
 }
 function Get-LogText { [IO.File]::ReadAllText($script:Log) }

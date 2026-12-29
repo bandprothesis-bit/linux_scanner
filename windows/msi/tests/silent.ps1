@@ -64,8 +64,8 @@ try {
     # actions from DefectDojo
     $t = Get-Task 'vulnagent-actions'
     Check "the task for the actions runs as SYSTEM, every 5 minutes ($($t.Principal.UserId), $($t.Triggers[0].Repetition.Interval))" ($t.Principal.UserId -eq 'SYSTEM' -and $t.Triggers[0].Repetition.Interval -eq 'PT5M')
-    Check 'it asks by itself' (Wait-For 420 { (Get-Actions 'take').Count -gt 0 })
-    $q = (Get-Actions 'take')[0]
+    Check 'it asks by itself' (Wait-For 330 { @(Get-Actions 'take').Count -gt 0 })
+    $q = @(Get-Actions 'take')[0]
     Check "it says who it is and refuses nothing ($($q.machine), $($q.version))" ($q.machine -and $q.version -match '^\d' -and -not @($q.refuses.PSObject.Properties).Count)
     Remove-Item "$Work\uploads.jsonl"
     Invoke-ActionTask 'hardening'
@@ -80,7 +80,7 @@ try {
     Check '... and Windows had planned it' ($LASTEXITCODE -eq 0)
     $n = $r.Count
     Invoke-ActionTask 'hardening'
-    Check 'until the restart it does nothing else' ((Get-Actions 'result').Count -eq $n)
+    Check 'until the restart it does nothing else' (@(Get-Actions 'result').Count -eq $n)
     $rec = Get-Content "$DataDir\actions.json" -Raw | ConvertFrom-Json
     $rec.last_boot = '2020-01-01T00:00:00'
     [IO.File]::WriteAllText("$DataDir\actions.json", ($rec | ConvertTo-Json))
