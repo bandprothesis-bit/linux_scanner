@@ -176,6 +176,16 @@ DefectDojo can't limit the emails to one severity. To choose other events, open 
 
 On a server where an earlier version of `email.sh` set up the emails, they keep working after an update: the mail server is then still in `.env` (`DD_EMAIL_URL`), and the page shows it. What you save on the page replaces it. Running `./email.sh` or `./email.sh --off` also takes the old password out of `.env`.
 
+## Actions on machines
+
+Administrators (superusers) see the tab **Actions** on the page of each machine: *Scan now*, *Install security updates*, *Restart* and *Run hardening check*. The [Windows agent](../../windows/README.md#actions-from-defectdojo) from version 1.2.0 on asks every 5 minutes whether something waits for it, does it, and reports the result. Nothing connects to the machines, and only these four actions exist.
+
+- The page says when the agent last asked. For a machine with an older agent, or with Linux, it says that and the buttons are off. Install the new `vulnagent.msi` over the old agent: it keeps the server, group and key.
+- The **log** below the buttons says who asked for what and when, when the agent started and finished it, and the result. *Actions on all machines* at the bottom shows it for every machine, also for deleted ones. It is in the database, so also in the backups. DefectDojo's own log has it as well: `docker compose logs uwsgi | grep vulnagent_actions`.
+- An action that waits can be cancelled. A restart expires after 1 hour, the others after 24 hours, so a computer that was off doesn't restart by surprise.
+
+**One key for all agents.** Whoever has the key of the user `vulnagent` can't start an action. They can take away an action that waits for another machine, or report a false result for it, so the log shows what an agent *said*. If a machine is lost or broken into, replace the key: `sudo ./setup.sh --new-agent-token`, then update the agents. And whoever signs in as an administrator can restart every machine: give superuser rights to few people, and turn on multi-factor sign-in if your identity provider has it.
+
 ## Backups
 
 ```bash
@@ -183,7 +193,7 @@ sudo ./backup.sh
 ```
 
 This writes `backups/<date>-<time>/` while DefectDojo keeps running:
-- `database.dump`: the PostgreSQL database, with the encrypted mail password.
+- `database.dump`: the PostgreSQL database, with the encrypted mail password and the log of the actions.
 - `media.tar.gz`: uploaded files.
 - `config.tar.gz`: `.env` with the secrets, the certificates, the CA and your logo (`branding/`).
 - `VERSION`: the DefectDojo version.

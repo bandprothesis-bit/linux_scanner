@@ -1,3 +1,7 @@
 __pycache__/
 *.pyc
 *.tmp
+windows/msi/**/bin/
+windows/msi/**/obj/
+windows/msi/out/
+windows/msi/tests/work/

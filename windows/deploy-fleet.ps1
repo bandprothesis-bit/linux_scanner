@@ -30,7 +30,8 @@ param(
     [switch]$Insecure,
     [switch]$NoRun,
     [switch]$NoHardening,
-    [switch]$NoAiScan
+    [switch]$NoAiScan,
+    [switch]$NoActions
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,8 +64,8 @@ foreach ($c in ($ComputerName | Where-Object { $_.Trim() -and -not $_.Trim().Sta
             if ($LASTEXITCODE -ne 0) { throw "could not restrict access to $d (icacls exit $LASTEXITCODE)" }
         }
         Copy-Item -ToSession $s -Path $files -Destination $remoteDir -Force
-        $out = Invoke-Command -Session $s -ArgumentList $remoteDir, $Url, $tok, $ProductType, $At, [bool]$Insecure, [bool]$NoRun, [bool]$NoHardening, [bool]$NoAiScan -ScriptBlock {
-            param($dir, $url, $tok, $ptype, $at, $insecure, $norun, $noharden, $noai)
+        $out = Invoke-Command -Session $s -ArgumentList $remoteDir, $Url, $tok, $ProductType, $At, [bool]$Insecure, [bool]$NoRun, [bool]$NoHardening, [bool]$NoAiScan, [bool]$NoActions -ScriptBlock {
+            param($dir, $url, $tok, $ptype, $at, $insecure, $norun, $noharden, $noai, $noactions)
             Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
             $env:DD_API_TOKEN = $tok
             $a = @{ Url = $url; At = $at; NoRun = $true }
@@ -72,6 +73,7 @@ foreach ($c in ($ComputerName | Where-Object { $_.Trim() -and -not $_.Trim().Sta
             if ($insecure) { $a.Insecure = $true }
             if ($noharden) { $a.NoHardening = $true }
             if ($noai) { $a.NoAiScan = $true }
+            if ($noactions) { $a.NoActions = $true }
             try {
                 & (Join-Path $dir 'install.ps1') @a
             } finally {

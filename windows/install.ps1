@@ -17,13 +17,19 @@
       * creates the "vulnagent-hardening" task at the same time: it checks the
         machine against the Microsoft security baseline and reports to
         DefectDojo, without changing anything (leave it out with -NoHardening),
+      * creates the "vulnagent-actions" task: every 5 minutes it asks DefectDojo
+        whether an administrator wants this machine to scan, install security
+        updates, restart or check its hardening (leave it out with -NoActions),
       * removes the "vulnagent-ai" task and script of earlier versions: the
         "vulnagent" task does the AI agent scan now,
       * runs the first scan, so the machine shows up in DefectDojo right away,
       * warns when the API key belongs to a DefectDojo administrator.
 
-    Running it again updates the agent and keeps the existing config; values
-    you pass (-Url, -Token, ...) replace the ones in the config.
+    Running it again updates the agent and keeps the existing config and time
+    of day; values you pass (-Url, -Token, ...) replace the ones in the config.
+
+    The MSI package (windows/msi) installs the scripts itself and runs this
+    with -FromMsi for the rest.
 
 .EXAMPLE
     $env:DD_API_TOKEN = '<token>'; .\install.ps1 -Url http://dojo.example.local:8080
@@ -39,17 +45,21 @@ param(
     [string]$ProductName,
     [string]$At = '03:30',
     [switch]$Insecure,
+    [switch]$CheckCertificate,
     [switch]$NoRun,
     [switch]$NoHardening,
     [switch]$NoAiScan,
+    [switch]$NoActions,
     [switch]$Uninstall,
     [switch]$Purge,
+    [switch]$FromMsi,
     [string]$Source = 'https://raw.githubusercontent.com/bandprothesis-bit/linux_scanner/defectdojo/windows/vulnagent-win.ps1'
 )
 
 $ErrorActionPreference = 'Stop'
 $TaskName = 'vulnagent'
 $HardenTask = 'vulnagent-hardening'
+$ActionTask = 'vulnagent-actions'
 $OldAiTask = 'vulnagent-ai'   # earlier versions: the "vulnagent" task does the AI agent scan now
 $BinDir = Join-Path $env:ProgramFiles 'vulnagent'
 $DataDir = Join-Path $env:ProgramData 'vulnagent'
@@ -57,6 +67,7 @@ $Agent = Join-Path $BinDir 'vulnagent-win.ps1'
 $Harden = Join-Path $BinDir 'vulnagent-harden.ps1'
 $OldAiScan = Join-Path $BinDir 'vulnagent-ai.ps1'
 $Conf = Join-Path $DataDir 'defectdojo.json'
+$RegKey = 'HKLM:\SOFTWARE\vulnagent'   # address and group, for the MSI's dialog; never the key
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
 $me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -67,11 +78,21 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 if ($Uninstall) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $HardenTask -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $ActionTask -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $OldAiTask -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item $BinDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $DataDir 'actions.json') -Force -ErrorAction SilentlyContinue
+    Remove-Item $RegKey -Recurse -Force -ErrorAction SilentlyContinue
+    if ($FromMsi) {
+        # Windows Installer removes the scripts. "Uninstall" in Windows has no -Purge, so the API key goes in any case.
+        Remove-Item $Conf -Force -ErrorAction SilentlyContinue
+    } else {
+        Remove-Item $BinDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
     if ($Purge) {
         Remove-Item $DataDir -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host 'vulnagent removed, including its config and reports.'
+    } elseif ($FromMsi) {
+        Write-Host "vulnagent removed, including its config with the API key ($DataDir kept: logs and reports)."
     } else {
         Write-Host "vulnagent removed ($DataDir kept; add -Purge to delete it)."
     }
@@ -107,9 +128,15 @@ function Install-Script([string]$Name, [string]$Target, [string]$Marker) {
     }
     Write-Host "installed $Target"
 }
-New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-Install-Script 'vulnagent-win.ps1' $Agent 'vulnagent for Windows'
-if (-not $NoHardening) { Install-Script 'vulnagent-harden.ps1' $Harden 'vulnagent hardening for Windows' }
+if ($FromMsi) {
+    foreach ($f in $Agent, $Harden) { if (-not (Test-Path $f)) { throw "$f is missing: repair vulnagent in Installed apps, or run the MSI again" } }
+    # an update keeps the hardening check off where it was turned off
+    if ((Get-ItemProperty $RegKey -ErrorAction SilentlyContinue).NoHardening -eq 1) { $NoHardening = [switch]$true }
+} else {
+    New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+    Install-Script 'vulnagent-win.ps1' $Agent 'vulnagent for Windows'
+}
+if (-not $NoHardening -and -not $FromMsi) { Install-Script 'vulnagent-harden.ps1' $Harden 'vulnagent hardening for Windows' }
 # the separate AI agent scan of earlier versions
 Unregister-ScheduledTask -TaskName $OldAiTask -Confirm:$false -ErrorAction SilentlyContinue
 Remove-Item $OldAiScan -Force -ErrorAction SilentlyContinue
@@ -130,6 +157,7 @@ $cfg = [ordered]@{
     include_ai_agents    = $true
     install_updates      = 'none'
     reboot_after_updates = $false
+    remote_actions       = $true
 }
 if (Test-Path $Conf) {
     $old = Get-Content -Path $Conf -Raw | ConvertFrom-Json
@@ -140,8 +168,9 @@ if ($Url) { $cfg.url = $Url.TrimEnd('/') }
 if ($Token) { $cfg.api_token = $Token } elseif ($env:DD_API_TOKEN) { $cfg.api_token = $env:DD_API_TOKEN }
 if ($ProductType) { $cfg.product_type = $ProductType }
 if ($ProductName) { $cfg.product_name = $ProductName }
-if ($Insecure) { $cfg.verify_tls = $false }
+if ($Insecure) { $cfg.verify_tls = $false } elseif ($CheckCertificate) { $cfg.verify_tls = $true }
 if ($NoAiScan) { $cfg.include_ai_agents = $false }
+if ($NoActions) { $cfg.remote_actions = $false }
 if ([string]::IsNullOrWhiteSpace($cfg.product_type) -or $cfg.product_type -match '[<>]') {
     Write-Warning "The DefectDojo organization (product_type) in $Conf is '$($cfg.product_type)'. Using 'Windows servers' instead; for another one, run this again with -ProductType."
     $cfg.product_type = 'Windows servers'
@@ -155,8 +184,18 @@ if (-not $cfg.api_token) {
 }
 [IO.File]::WriteAllText($Conf, (ConvertTo-Json -InputObject $cfg -Depth 4), (New-Object Text.UTF8Encoding $false))
 Write-Host "wrote $Conf"
+if (-not (Test-Path $RegKey)) { New-Item -Path $RegKey | Out-Null }
+foreach ($v in @(@('Url', $cfg.url, 'String'), @('Group', $cfg.product_type, 'String'),
+                 @('Insecure', [int]($cfg.verify_tls -eq $false), 'DWord'), @('NoHardening', [int][bool]$NoHardening, 'DWord'))) {
+    New-ItemProperty -Path $RegKey -Name $v[0] -Value $v[1] -PropertyType $v[2] -Force | Out-Null
+}
 
-# 3. daily scheduled task as SYSTEM
+# 3. daily scheduled task as SYSTEM, at the time it already has unless -At is given
+if (-not $PSBoundParameters.ContainsKey('At')) {
+    $old = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    $start = if ($old) { @($old.Triggers)[0].StartBoundary }
+    if ("$start" -match 'T(\d\d:\d\d)') { $At = $Matches[1] }
+}
 $action = New-ScheduledTaskAction -Execute $PowerShellExe `
     -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Agent`""
 $trigger = New-ScheduledTaskTrigger -Daily -At $At -RandomDelay (New-TimeSpan -Minutes 45)
@@ -169,7 +208,7 @@ Write-Host "scheduled task '$TaskName' runs daily at $At (+ up to 45 min)$(if (-
 
 if ($NoHardening) {
     Unregister-ScheduledTask -TaskName $HardenTask -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item $Harden -Force -ErrorAction SilentlyContinue
+    if (-not $FromMsi) { Remove-Item $Harden -Force -ErrorAction SilentlyContinue }
 } else {
     # audit only: changes are made by hand with -Apply
     $action = New-ScheduledTaskAction -Execute $PowerShellExe `
@@ -179,6 +218,25 @@ if ($NoHardening) {
     Register-ScheduledTask -TaskName $HardenTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
         -Description 'vulnagent: compare with the Microsoft security baseline, report to DefectDojo (changes nothing)' -Force | Out-Null
     Write-Host "scheduled task '$HardenTask' runs daily at $At (+ up to 45 min), audit only"
+}
+
+if (-not $cfg.remote_actions) {
+    Unregister-ScheduledTask -TaskName $ActionTask -Confirm:$false -ErrorAction SilentlyContinue
+} else {
+    # Every 5 minutes, not in the same second on every machine. Daily and repeated for a day: Windows Server 2012 can't
+    # repeat without an end. After a start of Windows it runs early, to report that a restart is done.
+    $from = (Get-Date).Date.AddSeconds((Get-Random -Maximum 300))
+    $often = New-ScheduledTaskTrigger -Daily -At $from
+    $often.Repetition = (New-ScheduledTaskTrigger -Once -At $from -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+    $atStart = New-ScheduledTaskTrigger -AtStartup
+    $atStart.Delay = 'PT1M'
+    $action = New-ScheduledTaskAction -Execute $PowerShellExe `
+        -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Agent`" -CheckActions"
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $ActionTask -Action $action -Trigger $often, $atStart -Principal $principal -Settings $settings `
+        -Description 'vulnagent: do what an administrator asks for in DefectDojo (scan, security updates, restart, hardening check)' -Force | Out-Null
+    Write-Host "scheduled task '$ActionTask' asks DefectDojo every 5 minutes what to do (scan, security updates, restart, hardening check)"
 }
 
 # 4. first scan (with the AI agent scan) and hardening check

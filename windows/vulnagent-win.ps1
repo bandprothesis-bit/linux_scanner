@@ -60,6 +60,15 @@
     of the machine's product, and its HTML report to
     C:\ProgramData\vulnagent\reports\ai-agents.html.
 
+    With -CheckActions it does something else: it asks DefectDojo whether an
+    administrator wants something from this machine, and does it. install.ps1
+    sets that up as the "vulnagent-actions" scheduled task, every 5 minutes.
+    There are four actions: scan, install the security updates, restart, and
+    the hardening check. DefectDojo sends only the name; what it means is
+    written here, so no other command can come from there. Without a checked
+    certificate, only the scan and the hardening check are accepted. To turn
+    it all off, set remote_actions to false in the config.
+
     Both log to C:\ProgramData\vulnagent\vulnagent.log. The only network access
     is to Windows Update or WSUS, endoflife.date, winget's sources, OSV.dev
     (package names and versions only) and DefectDojo. Needs only Windows
@@ -98,6 +107,10 @@
     vulnagent-win.ps1 -InstallUpdates security
     Install the missing security updates now, then scan and upload. Never
     restarts the machine: the log says when a restart is needed.
+
+.EXAMPLE
+    vulnagent-win.ps1 -CheckActions
+    Do now what waits for this machine on its page in DefectDojo.
 #>
 [CmdletBinding()]
 param(
@@ -111,11 +124,12 @@ param(
     [switch]$NoPatch,
     [ValidateSet('none', 'security', 'all')][string]$InstallUpdates,
     [ValidateSet('scan', 'ai')][string]$Only,
-    [switch]$CheckKey
+    [switch]$CheckKey,
+    [switch]$CheckActions
 )
 
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.1.0'
+$VERSION = '1.2.0'
 $SCAN_TYPE = 'Generic Findings Import'
 $EOL_API = 'https://endoflife.date/api/'
 $OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
@@ -123,6 +137,7 @@ $DataDir = Join-Path $env:ProgramData 'vulnagent'
 if (-not $ConfigPath) { $ConfigPath = Join-Path $DataDir 'defectdojo.json' }
 $LogFile = Join-Path $DataDir 'vulnagent.log'
 $UploadRecord = Join-Path $DataDir 'uploads.json'
+$ActionRecord = Join-Path $DataDir 'actions.json'
 
 $DefaultConfig = [ordered]@{
     url                          = ''                 # http://dojo.example.local:8080
@@ -149,6 +164,7 @@ $DefaultConfig = [ordered]@{
     install_updates              = 'none'             # none | security | all
     winget_upgrade               = $false
     reboot_after_updates         = $false
+    remote_actions               = $true              # do what administrators ask for on the machine's page in DefectDojo
     include_ai_agents            = $true              # also run the AI agent scan
     ai_inventory                 = $true              # list every AI agent and MCP server found, as Info
     ai_osv                       = $true              # look up known vulnerabilities on OSV.dev
@@ -1676,6 +1692,155 @@ function Send-ToDefectDojo($Cfg, $HostInfo, $Doc, [bool]$Incomplete, [string]$En
 }
 
 # --------------------------------------------------------------------------
+# actions that an administrator asked for in DefectDojo
+# --------------------------------------------------------------------------
+
+$RestartSeconds = 300
+
+# {status, data}. Status 0: no answer.
+function Send-ActionRequest($Cfg, [string]$Path, $Body) {
+    $tok = if ($Cfg.api_token) { $Cfg.api_token } else { $env:DD_API_TOKEN }
+    $req = @{
+        Uri = "$("$($Cfg.url)".TrimEnd('/'))/api/v2/vulnagent/actions/$Path/"; Method = 'Post'
+        Headers = @{ Authorization = "Token $tok"; Accept = 'application/json' }; ContentType = 'application/json; charset=utf-8'
+        Body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Body -Depth 4 -Compress))
+        UseBasicParsing = $true; TimeoutSec = 60; UserAgent = "vulnagent-win/$VERSION"
+    }
+    if (-not $Cfg.verify_tls) {
+        if ($PSVersionTable.PSVersion.Major -ge 6) { $req.SkipCertificateCheck = $true } else { Enable-TrustAllCertificates }
+    }
+    try { [pscustomobject]@{ status = 200; data = (Invoke-RestMethod @req); error = '' } } catch {
+        $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+        [pscustomobject]@{ status = $code; data = $null; error = $_.Exception.Message }
+    }
+}
+
+# What this machine doesn't do for anybody, and why. DefectDojo shows it in place of the button.
+function Get-RefusedActions($Cfg) {
+    $no = [ordered]@{}
+    if (-not $Cfg.verify_tls -or "$($Cfg.url)" -notmatch '^https://') {
+        $why = "it doesn't check the certificate of the DefectDojo server, so this could come from somebody else on the network. Install the agent again with the certificate check on."
+        $no.updates = $why; $no.restart = $why
+    }
+    if (-not (Test-Path (Join-Path $PSScriptRoot 'vulnagent-harden.ps1')) -or
+        -not (Get-ScheduledTask -TaskName 'vulnagent-hardening' -ErrorAction SilentlyContinue)) {
+        $no.hardening = 'the hardening check is turned off there.'
+    }
+    $no
+}
+
+# {state, message} of a scan, an update or a hardening check, which run as a process of their own
+function Invoke-ActionScript([string]$Script, [string[]]$Arguments) {
+    $ErrorActionPreference = 'Continue'   # in PowerShell 5.1, "Stop" ends at the first line on stderr
+    $exe = (Get-Process -Id $PID).Path
+    $out = @(& $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $Script) -ConfigPath $ConfigPath @Arguments 2>&1 |
+        ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    ConvertTo-ActionResult $LASTEXITCODE $out
+}
+
+function ConvertTo-ActionResult([int]$ExitCode, [string[]]$Lines) {
+    $state = switch ($ExitCode) { 0 { 'done' } 2 { 'partial' } default { 'failed' } }
+    $text = $Lines -join "`n"
+    # the scan after the updates can be fine when the updates are not
+    if ($text -match '(?m)^ERROR patch:') { $state = 'failed' }
+    elseif ($text -match '(?m)^patch: (\d+) installed, [1-9]\d* failed') { $state = if ($Matches[1] -eq '0') { 'failed' } else { 'partial' } }
+    $told = @($Lines | Where-Object { $_ -match '^(ERROR |patch: |RESTART NEEDED|\d+ findings: |\d+ of \d+ checks pass|uploaded to DefectDojo)' })
+    if (-not $told.Count) { $told = @($Lines | Select-Object -Last 5) }
+    [pscustomobject]@{ state = $state; message = (Get-Clip ($told -join "`n") 3000) }
+}
+
+function Get-LastBoot { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
+
+# {state, message}: "running" while the restart is still to come
+function Invoke-ActionRestart {
+    $out = @(& shutdown.exe /r /t $RestartSeconds /d p:0:0 /c 'vulnagent: an administrator asked for a restart in DefectDojo. Save your work now.' 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ state = 'failed'; message = "Windows refused the restart: $($out -join ' ')".Trim() } }
+    [pscustomobject]@{ state = 'running'; message = "Restarts at $((Get-Date).AddSeconds($RestartSeconds).ToString('HH:mm')) (the computer's own time)." }
+}
+
+# What the last run left behind: nothing, a restart, a result that DefectDojo didn't get, or an action that was cut off
+function Get-UnfinishedAction($Record, [datetime]$LastBoot, [datetime]$Now) {
+    if ($Record.state) { return [pscustomobject]@{ state = $Record.state; message = $Record.message } }
+    if ($Record.name -ne 'restart') {
+        return [pscustomobject]@{ state = 'failed'; message = 'The agent was stopped before this was finished: the computer was switched off or restarted, or it took more than 4 hours.' }
+    }
+    # Windows calculates the time of the last start, so it can move by a moment
+    if ($LastBoot -gt ([datetime]$Record.last_boot).AddMinutes(1)) {
+        return [pscustomobject]@{ state = 'done'; message = "Restarted at $($LastBoot.ToString('HH:mm')) (the computer's own time)." }
+    }
+    if ($Now -lt ([datetime]$Record.started).AddSeconds($RestartSeconds + 1500)) { return $null }   # still to come
+    [pscustomobject]@{ state = 'failed'; message = 'The computer did not restart. Somebody may have cancelled it.' }
+}
+
+function Read-ActionRecord {
+    try { if (Test-Path $ActionRecord) { return (Get-Content -Path $ActionRecord -Raw | ConvertFrom-Json) } } catch { Write-Log "cannot read ${ActionRecord}: $($_.Exception.Message)" }
+    $null
+}
+
+# Tell DefectDojo how it went. False when it must be tried again.
+function Send-ActionResult($Cfg, [string]$Machine, $Record, [string]$State, [string]$Message) {
+    $a = Send-ActionRequest $Cfg "$($Record.id)/result" ([ordered]@{ machine = $Machine; state = $State; message = $Message })
+    # 404, 409: DefectDojo no longer has this machine or this action, so there is nobody to tell
+    if ($a.status -eq 200 -or $a.status -eq 404 -or $a.status -eq 409) { return $true }
+    Write-Log "cannot report action $($Record.id) to DefectDojo, trying again later: $($a.error)"
+    $false
+}
+
+# 0 nothing to do or done, 2 DefectDojo didn't answer as it should
+function Invoke-ActionCheck($Cfg, $HostInfo) {
+    if (-not $Cfg.remote_actions) { return 0 }
+    if (-not $Cfg.url) { Write-Log 'ERROR DefectDojo url is not set'; return 2 }
+    $machine = "$($Cfg.product_name)".Replace('{host}', $HostInfo.host).Replace('{short}', $HostInfo.short)
+    $r = Read-ActionRecord
+    if ($r -and $r.id) {
+        $left = Get-UnfinishedAction $r (Get-LastBoot) (Get-Date)
+        if (-not $left) { return 0 }
+        if (-not (Send-ActionResult $Cfg $machine $r $left.state $left.message)) { return 2 }
+        Write-Log "action $($r.id) ($($r.name)): $($left.state)"
+        Remove-Item $ActionRecord -Force
+    }
+    $problem = if ($r) { "$($r.problem)" } else { '' }
+    foreach ($i in 1..10) {
+        $refused = Get-RefusedActions $Cfg
+        $a = Send-ActionRequest $Cfg 'take' ([ordered]@{ machine = $machine; version = $VERSION; refuses = $refused })
+        if ($a.status -ne 200) {
+            $hint = @{ 401 = ' (wrong API token?)'; 403 = " (use the key of the user vulnagent)"; 404 = " (DefectDojo doesn't know '$machine' yet, or is older than the actions: update it with setup.sh)" }[$a.status]
+            # the same problem every 5 minutes goes into the log once
+            if ("$($a.status)" -ne $problem) { Write-Log "cannot ask DefectDojo for actions$hint`: $($a.error)"; Write-JsonFile $ActionRecord ([ordered]@{ problem = "$($a.status)" }) }
+            return 2
+        }
+        if ($problem) { Remove-Item $ActionRecord -Force -ErrorAction SilentlyContinue; $problem = '' }
+        $todo = $a.data.action
+        if (-not $todo) { return 0 }
+        $r = [ordered]@{ id = [long]$todo.id; name = "$($todo.name)"; started = (Get-Date).ToString('s'); last_boot = (Get-LastBoot).ToString('s') }
+        Write-JsonFile $ActionRecord $r   # first, so that a restart in the middle is noticed
+        Write-Log "action $($r.id) from DefectDojo: $($r.name), asked for by $($todo.asked_by)"
+        $res = try {
+            if ($refused.Contains($r.name)) { [pscustomobject]@{ state = 'failed'; message = "Not possible on this computer: $($refused[$r.name])" } }
+            else {
+                switch -CaseSensitive ($r.name) {
+                    'scan'      { Invoke-ActionScript 'vulnagent-win.ps1' @('-NoPatch') }
+                    'updates'   { Invoke-ActionScript 'vulnagent-win.ps1' @('-InstallUpdates', 'security', '-Only', 'scan') }
+                    'hardening' { Invoke-ActionScript 'vulnagent-harden.ps1' @() }
+                    'restart'   { Invoke-ActionRestart }
+                    default     { [pscustomobject]@{ state = 'failed'; message = "This version of the agent ($VERSION) doesn't know this action." } }
+                }
+            }
+        } catch { [pscustomobject]@{ state = 'failed'; message = $_.Exception.Message } }
+        Write-Log "action $($r.id) ($($r.name)): $($res.state)"
+        if ($res.state -eq 'running') {
+            [void](Send-ActionResult $Cfg $machine $r $res.state $res.message)
+            return 0   # the next run after the restart reports the end
+        }
+        $r.state = $res.state; $r.message = $res.message
+        Write-JsonFile $ActionRecord $r
+        if (-not (Send-ActionResult $Cfg $machine $r $res.state $res.message)) { return 2 }
+        Remove-Item $ActionRecord -Force
+    }
+    0
+}
+
+# --------------------------------------------------------------------------
 # AI agent scan: helpers
 # --------------------------------------------------------------------------
 
@@ -3050,11 +3215,18 @@ function Invoke-Main {
         if ($Insecure) { $cfg.verify_tls = $false }
         if ($CheckKey) { return Test-ApiKey $cfg }
         $hi = Get-HostInfo
+        if ($CheckActions) { return Invoke-ActionCheck $cfg $hi }
     } catch {
         Write-Log "ERROR $($_.Exception.Message)"
         return 3
     }
     Write-Log "vulnagent-win $VERSION on $($hi.host): $($hi.os) $($hi.version).$($hi.ubr)"
+    # one scan at a time: two uploads at once could add the same finding twice
+    if (-not $DryRun) {
+        $script:Turn = New-Object Threading.Mutex $false, 'Global\vulnagent-scan'
+        try { if (-not $script:Turn.WaitOne(0)) { Write-Log 'waiting for another scan to finish'; [void]$script:Turn.WaitOne(7200000) } }
+        catch { Write-Log 'the scan before this one was stopped' }   # AbandonedMutexException: it is ours now
+    }
     $codes = @()
     if ($Only -ne 'ai') { $codes += [int]@(Invoke-VulnScan $cfg $hi)[-1] }
     if ($Only -eq 'ai' -or ($Only -ne 'scan' -and $cfg.include_ai_agents)) { $codes += [int]@(Invoke-AiScan $cfg $hi)[-1] }

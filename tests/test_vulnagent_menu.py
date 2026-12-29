@@ -15,6 +15,7 @@ from unittest import mock
 
 MENU = os.path.join(os.path.dirname(__file__), "..", "defectdojo", "server", "extra_settings", "vulnagent_menu.py")
 REPORTS_FILE = os.path.join(os.path.dirname(MENU), "vulnagent_reports.py")
+ACTIONS_FILE = os.path.join(os.path.dirname(MENU), "vulnagent_actions.py")
 MAIL_FILE = os.path.join(os.path.dirname(MENU), "vulnagent_mail.py")
 SYSTEM = """    <a href="{% url 'system_settings' %}" class="s">{% trans "System Settings" %}</a>\n"""
 ACCEPTED = """    <a href="{% url 'accepted_findings' %}" class="x y">{% trans "Risk Accepted Findings" %}</a>\n"""
@@ -115,6 +116,32 @@ def with_reports():
                                          "django": types.ModuleType("django"), "django.urls": urls})
 
 
+TABS = """        <li role="presentation"{% if product_tab.tab == 'overview' %} class="active"{% endif %}>
+            <a href="{% url 'view_product' product_tab.product.id %}">Overview</a>
+        </li>
+        <li role="presentation"{% if product_tab.tab == 'components' %} class="active"{% endif %}>
+        </li>
+"""
+
+
+def load_with_actions(base):
+    """Run the file with vulnagent_actions.py in place; return base.html, the addresses and what it logged."""
+    spec = importlib.util.spec_from_file_location("vulnagent_actions", ACTIONS_FILE)
+    actions = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(actions)
+    actions.urls = lambda prefix: [prefix + "actions"]  # the real one needs Django
+    settings = types.ModuleType("dojo.settings")
+    settings.vulnagent_actions = actions
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stderr(io.StringIO()) as log, mock.patch.dict(
+            sys.modules, {"dojo": types.ModuleType("dojo"), "dojo.settings": settings}):
+        with open(os.path.join(d, "base.html"), "w", encoding="utf-8") as f:
+            f.write(base)
+        loaders = ["filesystem"]
+        scope = runpy.run_path(MENU, init_globals={"URL_PREFIX": "dojo/", "TEMPLATES": [
+            {"DIRS": [d], "OPTIONS": {"loaders": [("django.template.loaders.cached.Loader", loaders)], "context_processors": []}}]})
+    return loaders[0][1].get("base.html", ""), scope["EXTRA_URL_PATTERNS"], log.getvalue()
+
+
 def load_with_mail(backend="django.core.mail.backends.smtp.EmailBackend"):
     """Run the file with vulnagent_mail.py in place; return base.html, the scope and what it logged."""
     spec = importlib.util.spec_from_file_location("vulnagent_mail", MAIL_FILE)
@@ -134,6 +161,14 @@ def load_with_mail(backend="django.core.mail.backends.smtp.EmailBackend"):
 
 
 class MenuTest(unittest.TestCase):
+    def test_adds_the_tab_actions_after_overview(self):
+        page, urls, log = load_with_actions(TABS)
+        self.assertEqual(re.findall(r">(Overview|Actions)<|'(components)'", page), [("Overview", ""), ("Actions", ""), ("", "components")])
+        self.assertEqual(page.count("{% if request.user.is_superuser %}"), 1)
+        self.assertEqual(urls, ["dojo/actions"])
+        self.assertNotIn("ctions", log)
+        self.assertIn("no place for the tab Actions", load_with_actions("another version")[2])
+
     def test_adds_the_smtp_settings_below_system_settings(self):
         page, scope, log = load_with_mail()
         self.assertTrue(page.startswith(SYSTEM + "    {% url 'vulnagent_smtp_settings' as"))
@@ -185,7 +220,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(processors, ["other", "dojo.settings.vulnagent_menu.machines",
                                       "dojo.settings.vulnagent_menu.critical_machines",
                                       "dojo.settings.vulnagent_menu.group_findings"])
-        self.assertEqual(re.sub(r".*no SMTP settings added.*\n", "", log), "")  # they have tests of their own
+        self.assertEqual(re.sub(r".*no (SMTP settings|actions) added.*\n", "", log), "")  # they have tests of their own
 
     def test_replaces_the_endpoints_menu_with_one_link(self):
         other = MENU_ENDPOINTS.replace("endpoint", "finding")  # the menus next to it stay

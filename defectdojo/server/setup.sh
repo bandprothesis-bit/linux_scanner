@@ -288,7 +288,7 @@ PY
 # ---------------------------------------------------------------- menu
 # "AI-Agents" in the Findings menu, only "Active Engagements" in the Engagements menu, "Machines" on
 # the dashboard and no weekly activity there, "VulnAgent" in the browser tab, no text in the footer, and the date of the last scan as the status of the agents' engagements:
-# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py and the SMTP settings in vulnagent_mail.py, loaded by one line in local_settings.py. Your own settings in that file stay.
+# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, the SMTP settings in vulnagent_mail.py and the actions on machines in vulnagent_actions.py, loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
     [ -f extra_settings/vulnagent_menu.py ] || { echo "   AI-Agents and Machines not added: extra_settings/vulnagent_menu.py is missing here"; return 0; }
@@ -313,6 +313,12 @@ PY
         echo "   Configuration menu: SMTP Settings"
     else
         echo "   SMTP settings not added: extra_settings/vulnagent_mail.py is missing here"
+    fi
+    if [ -f extra_settings/vulnagent_actions.py ]; then
+        chmod 644 extra_settings/vulnagent_actions.py
+        echo "   Tab Actions on each machine's page (administrators only)"
+    else
+        echo "   actions on machines not added: extra_settings/vulnagent_actions.py is missing here"
     fi
     echo "   Findings menu: AI-Agents; Engagements menu: Active Engagements only; dashboard: Machines, no weekly activity; browser tab: VulnAgent; footer: only the logo; engagements: date of the last scan; Findings Groups: report for each group"
 }

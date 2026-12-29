@@ -21,11 +21,17 @@ A second script, **vulnagent-harden.ps1**, compares each machine with the **Micr
 
 The same nightly run also finds the **AI agents** on each machine (coding agents, AI editors and extensions, local AI servers such as Ollama, MCP servers) and their risks: servers open to the network, API keys in plain text, agents set to run commands without asking, known vulnerabilities. They go to their own engagement, **ai-agents**. See [AI agent scan](#ai-agent-scan).
 
+An administrator can also start a scan, the security updates, a restart or the hardening check **from the machine's page in DefectDojo**. See [Actions from DefectDojo](#actions-from-defectdojo).
+
 Without DefectDojo, use [vulnagent-local](../windows-local/README.md): the same checks, with the reports kept on each machine.
 
 Each machine becomes its own DefectDojo asset in the organization **Windows servers** (DefectDojo 3 calls products *assets* and product types *organizations*; the API and the settings keep the old names). Fixed findings close automatically, new ones are added, and notes and risk acceptances are kept, the same as on Linux.
 
 Defender antivirus signature updates are ignored. Non-security updates are left out unless you turn on `include_non_security_updates`.
+
+## Install with the MSI
+
+**[vulnagent.msi](msi/README.md)** asks for the server's IP address, the group and the API key, checks them, and installs everything below. It suits Intune and SCCM too, and has a normal uninstall. The rest of this page installs the same agent with scripts.
 
 ## Install on one server
 
@@ -45,13 +51,14 @@ If the server has no internet access, copy the `windows` folder to it (for examp
 $env:DD_API_TOKEN = '<your-api-key>'; powershell -ExecutionPolicy Bypass -File .\install.ps1 -Url https://<dojo-server>:8443
 ```
 
-The installer does five things:
+The installer does six things:
 
 1. Copies the agent (which includes the AI agent scan) and the hardening script to `C:\Program Files\vulnagent\`.
 2. Writes `C:\ProgramData\vulnagent\defectdojo.json`. Only SYSTEM and Administrators can read that folder, because the file holds the key.
 3. Creates the scheduled task **vulnagent**, which runs daily at 03:30 plus up to 45 minutes of random delay, and the task **vulnagent-hardening** at the same time. The hardening check only checks and reports; it changes nothing. An earlier install's **vulnagent-ai** task and script are removed: the **vulnagent** task does the AI agent scan now.
-4. Runs the first scan (with the AI agent scan) and hardening check. The scan takes 2–10 minutes, mostly the Windows Update search. Then the server appears in DefectDojo under **Assets → All Assets**.
-5. Checks whose API key it is, and warns if it belongs to a DefectDojo administrator. Every machine holds the key, so use the one of the user `vulnagent` (`sudo ./setup.sh --agent-token` on the DefectDojo server), which can't delete anything. To check a machine later: `& "C:\Program Files\vulnagent\vulnagent-win.ps1" -CheckKey`.
+4. Creates the task **vulnagent-actions**, which asks DefectDojo every 5 minutes for [actions](#actions-from-defectdojo).
+5. Runs the first scan (with the AI agent scan) and hardening check. The scan takes 2–10 minutes, mostly the Windows Update search. Then the server appears in DefectDojo under **Assets → All Assets**.
+6. Checks whose API key it is, and warns if it belongs to a DefectDojo administrator. Every machine holds the key, so use the one of the user `vulnagent` (`sudo ./setup.sh --agent-token` on the DefectDojo server), which can't delete anything. To check a machine later: `& "C:\Program Files\vulnagent\vulnagent-win.ps1" -CheckKey`.
 
 Installer options:
 
@@ -61,12 +68,33 @@ Installer options:
 | `-ProductName "{short}"` | Name the asset by computer name instead of the full DNS name. |
 | `-At 22:00` | Change the time of the daily run. |
 | `-Insecure` | Accept a self-signed HTTPS certificate on DefectDojo. Better: import your internal CA into the server's *Trusted Root Certification Authorities*. |
+| `-CheckCertificate` | Check the certificate again after an earlier `-Insecure`. |
 | `-NoRun` | Don't run the first scan now. |
 | `-NoHardening` | Don't install the hardening script and task (removes them if they were installed before). |
 | `-NoAiScan` | No AI agent scan: sets `include_ai_agents` to `false` in the config. |
+| `-NoActions` | Take no actions from DefectDojo: sets `remote_actions` to `false` in the config and leaves out the task. |
 | `-Uninstall` (`-Purge`) | Remove the task and agent. Add `-Purge` to also delete the config and reports. |
 
-Running the installer again updates the agent and keeps the config.
+Running the installer again updates the agent and keeps the config and the time of the daily run.
+
+## Actions from DefectDojo
+
+Open a machine in DefectDojo (**Assets → All Assets**) and its tab **Actions**. Only administrators (superusers) see it. It needs version 1.2.0 of the agent, and the current [DefectDojo server](../defectdojo/server/README.md#actions-on-machines).
+
+| Button | What the agent does |
+|---|---|
+| **Scan now** | The nightly scan, with the AI agent scan. It installs nothing, even with `install_updates` in the config. |
+| **Install security updates** | Installs the missing Windows security updates, then scans. It never restarts the machine: the result says when a restart is needed. |
+| **Restart** | Restarts Windows after 5 minutes. People who are signed in see a message; then their programs are closed, saved or not. To stop it on the machine: `shutdown /a`. |
+| **Run hardening check** | The nightly hardening check. It changes nothing. |
+
+The task **vulnagent-actions** asks every 5 minutes over the same HTTPS connection as the uploads, so no port is opened on the machine. DefectDojo sends only the name of an action; what it means is written in `vulnagent-win.ps1`, which knows these four and no others.
+
+- **Without a checked certificate** (`-Insecure`, or plain HTTP), the agent refuses the updates and the restart, because somebody on the network could pretend to be DefectDojo. The page says so in place of the button. To allow them, trust the server's CA and run the installer with `-CheckCertificate`.
+- **Machines that were off:** a restart waits at most 1 hour for the machine, the others 24 hours. Then they expire.
+- **To turn it off** on a machine, run the installer with `-NoActions`. To turn it on again, set `"remote_actions": true` in `defectdojo.json` and run the installer again.
+
+To ask right away instead of within 5 minutes: `Start-ScheduledTask vulnagent-actions`. What was asked and how it went is in `vulnagent.log` too.
 
 ## Install on many servers
 
@@ -390,6 +418,7 @@ These checks then show as *Exception* in the report. They are not sent to Defect
 | `cert_warning_days` | `30` | Report certificates expiring within this many days as Medium. |
 | `install_updates` | `none` | `security` or `all`: install updates before each scan (see below). |
 | `reboot_after_updates` | `false` | Restart 10 minutes after the scan when installed updates need it. |
+| `remote_actions` | `true` | Do what administrators ask for on the page of the machine in DefectDojo. See [Actions from DefectDojo](#actions-from-defectdojo). |
 | `winget_upgrade` | `false` | Also run `winget upgrade --all`. This accepts the apps' licence terms. |
 | `close_old_findings` | `true` | Close findings that are no longer found. Skipped automatically when part of the scan failed. |
 | `minimum_severity` | `Info` | Don't import findings below this. |
