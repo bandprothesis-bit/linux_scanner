@@ -56,4 +56,23 @@ function Invoke-ActionTask([string[]]$Waiting) {
     [void](Wait-For 60 { @(Get-Actions 'take').Count -gt $before -or (Get-Task 'vulnagent-actions').State -ne 'Running' })
     [void](Wait-For 600 { (Get-Task 'vulnagent-actions').State -ne 'Running' })
 }
+# {name: value} of what the safe hardening may touch, and of what is around it: registry, audit policy, event logs, firewall log
+function Get-Settings {
+    $all = @{}
+    function Add-Values($Key) { foreach ($n in $Key.GetValueNames()) { $all["$($Key.Name -replace '^HKEY_LOCAL_MACHINE', 'HKLM')\$n"] = "$($Key.GetValueKind($n)) $(@($Key.GetValue($n)) -join ',')" } }
+    foreach ($p in 'SOFTWARE\Policies', 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies', 'SYSTEM\CurrentControlSet\Control\Lsa',
+                   'SYSTEM\CurrentControlSet\Control\SecurityProviders', 'SYSTEM\CurrentControlSet\Control\Terminal Server', 'SYSTEM\CurrentControlSet\Services\LanManServer',
+                   'SYSTEM\CurrentControlSet\Services\LanmanWorkstation', 'SYSTEM\CurrentControlSet\Services\LDAP', 'SYSTEM\CurrentControlSet\Services\WinRM') {
+        Get-Item "HKLM:\$p" -ErrorAction SilentlyContinue | ForEach-Object { Add-Values $_ }
+        Get-ChildItem "HKLM:\$p" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Add-Values $_ }
+    }
+    foreach ($p in 'NetBT', 'Tcpip', 'Tcpip6') { Get-Item "HKLM:\SYSTEM\CurrentControlSet\Services\$p\Parameters" -ErrorAction SilentlyContinue | ForEach-Object { Add-Values $_ } }
+    $f = "$Work\auditpol.csv"
+    & auditpol.exe /backup "/file:$f" | Out-Null
+    Get-Content $f | Select-Object -Skip 1 | ConvertFrom-Csv -Header machine, target, sub, guid, incl, excl, value | Where-Object { $_.guid } | ForEach-Object { $all["audit $($_.sub)"] = $_.value }
+    Remove-Item $f
+    foreach ($l in 'Application', 'Security', 'System') { $all["log $l"] = "$((Get-WinEvent -ListLog $l).MaximumSizeInBytes)" }
+    Get-NetFirewallProfile | ForEach-Object { $all["firewall $($_.Name)"] = "$($_.Enabled) $($_.DefaultInboundAction) $($_.LogBlocked) $($_.LogAllowed)" }
+    $all
+}
 function Get-LogText { [IO.File]::ReadAllText($script:Log) }

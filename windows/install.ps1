@@ -19,7 +19,8 @@
         DefectDojo, without changing anything (leave it out with -NoHardening),
       * creates the "vulnagent-actions" task: every 5 minutes it asks DefectDojo
         whether an administrator wants this machine to scan, install security
-        updates, restart or check its hardening (leave it out with -NoActions),
+        updates, restart, check its hardening, or apply or undo the safe part
+        of it (leave it out with -NoActions),
       * removes the "vulnagent-ai" task and script of earlier versions: the
         "vulnagent" task does the AI agent scan now,
       * runs the first scan, so the machine shows up in DefectDojo right away,
@@ -235,8 +236,8 @@ if (-not $cfg.remote_actions) {
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $ActionTask -Action $action -Trigger $often, $atStart -Principal $principal -Settings $settings `
-        -Description 'Veltrix: do what an administrator asks for in DefectDojo (scan, security updates, restart, hardening check)' -Force | Out-Null
-    Write-Host "scheduled task '$ActionTask' asks DefectDojo every 5 minutes what to do (scan, security updates, restart, hardening check)"
+        -Description 'Veltrix: do what an administrator asks for in DefectDojo (scan, security updates, restart, hardening)' -Force | Out-Null
+    Write-Host "scheduled task '$ActionTask' asks DefectDojo every 5 minutes what to do (scan, security updates, restart, hardening)"
 }
 
 # 4. first scan (with the AI agent scan) and hardening check

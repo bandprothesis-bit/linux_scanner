@@ -51,10 +51,17 @@
       manual  needs hardware, Active Directory or a decision (not automatic)
 
     -Apply safe changes the failed "safe" checks, -Apply all also the "review"
-    ones, -Apply cis the failed "cis" ones. Before a change the old value is saved to
+    ones, -Apply cis the failed "cis" ones. -Apply quick changes only the
+    "safe" ones that nobody notices ($QuickChecks below): it is what the button
+    "Apply safe hardening" in DefectDojo does.
+
+    Before a change the old value is saved to
     C:\ProgramData\vulnagent\hardening\backup-<time>.json, and -Undo puts it
-    back. In a domain, settings that a Group Policy sets win over local
-    changes: apply the Microsoft baseline GPOs there instead.
+    back (-Undo quick: everything that -Apply quick changed). What was changed
+    or put back, with the values before and after, is in
+    C:\ProgramData\vulnagent\reports\hardening-changes.json. In a domain,
+    settings that a Group Policy sets win over local changes: apply the
+    Microsoft baseline GPOs there instead.
 
     Needs Windows PowerShell 5.1 and an elevated prompt (or SYSTEM).
 
@@ -87,6 +94,10 @@
     Put back the values that the last -Apply changed.
 
 .EXAMPLE
+    vulnagent-harden.ps1 -Undo quick
+    Put back everything that -Apply quick changed, also in several runs.
+
+.EXAMPLE
     vulnagent-harden.ps1 -List
     List all checks that apply to this machine.
 #>
@@ -99,7 +110,7 @@ param(
     [switch]$DryRun,
     [string]$Output,
     [string]$Html,
-    [ValidateSet('safe', 'all', 'cis')][string]$Apply,
+    [ValidateSet('quick', 'safe', 'all', 'cis')][string]$Apply,
     [string[]]$Only,
     [string[]]$Exclude,
     [string]$Undo,
@@ -107,7 +118,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.0.0'
+$VERSION = '1.1.0'
 $SCAN_TYPE = 'Generic Findings Import'
 $DataDir = Join-Path $env:ProgramData 'vulnagent'
 if (-not $ConfigPath) { $ConfigPath = Join-Path $DataDir 'defectdojo.json' }
@@ -132,6 +143,14 @@ $DefaultConfig = [ordered]@{
     verify_tls               = $true
     timeout                  = 600
 }
+
+# -Apply quick, for a click from far away on a machine that nobody tested. Stricter than "safe": nothing here
+# touches remote access, sign-in, passwords, user rights, file shares, name lookup, printing, TLS or the antivirus,
+# nothing can write a password into a log, and -Undo puts every value back. The list on the page in DefectDojo
+# (defectdojo/server/extra_settings/vulnagent_actions.py, SAFE_SETTINGS) must stay the same.
+$QuickChecks = @(1..30 | ForEach-Object { 'AUD-{0:d2}' -f $_ }) + @(
+    'AUD-40', 'AUD-43', 'FW-04', 'LSA-01', 'LSA-02', 'LSA-12', 'NET-04', 'NET-05', 'NET-06', 'NET-08',
+    'SMB-09', 'SMB-10', 'SYS-01', 'SYS-05', 'SYS-08')
 
 $SeverityOrder = [ordered]@{ Critical = 0; High = 1; Medium = 2; Low = 3; Info = 4 }
 $StatusOrder = @{ fail = 0; error = 1; exception = 2; pass = 3 }
@@ -3441,33 +3460,136 @@ function Save-Backup([string]$Path, $Backup) {
     Write-JsonFile $Path $Backup
 }
 
-function Invoke-Undo([string]$Which, $All, $Errs) {
-    $file = $Which
-    if ($Which -eq 'last') {
-        $file = Get-ChildItem -Path $BackupDir -Filter 'backup-*.json' -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 |
-            ForEach-Object { $_.FullName }
+# The saved state of a check as text, so that one that was read from a file can be compared with a new one
+function Get-StateText($S) {
+    if ($null -eq $S) { return '' }
+    if ($S -is [Collections.IDictionary]) { return '{' + (@($S.Keys | Sort-Object | ForEach-Object { "$_=$(Get-StateText $S[$_])" }) -join ';') + '}' }
+    if ($S -is [array]) { return (@($S | ForEach-Object { Get-StateText $_ }) -join ',') }
+    if ($S -is [Management.Automation.PSCustomObject]) {
+        return '{' + (@($S.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name)=$(Get-StateText $_.Value)" }) -join ';') + '}'
     }
-    if (-not $file -or -not (Test-Path $file)) { throw "no backup to undo ($Which): backups are in $BackupDir" }
-    $b = Get-Content -Path $file -Raw | ConvertFrom-Json
+    "$S"
+}
+
+function Format-RegState($Item, $S) {
+    if ($S.exists) { return $(if ($Item.op -eq 'absent') { 'set' } else { Format-Value $S.value }) }
+    if ($null -ne $Item.default) { return "not set (Windows default: $(Format-Value $Item.default))" }
+    'not set'
+}
+
+# What is different between two results of Test-Check: {setting, before, after} for each value
+function Get-ChangedValues($C, $Old, $New) {
+    if ($C.kind -eq 'audit') {
+        $rows = @([pscustomobject]@{ setting = "Advanced audit policy: $($C.sub)"; before = (Format-Audit $Old.state.value); after = (Format-Audit $New.state.value) })
+    } elseif (-not $C.kind -or $C.kind -eq 'reg') {
+        $rows = @(for ($i = 0; $i -lt @($C.items).Count; $i++) {
+            $item = @($C.items)[$i]
+            [pscustomobject]@{ setting = ($item.path -replace '^HKLM:\\', 'HKLM\') + '\' + $item.name
+                               before = (Format-RegState $item @($Old.state)[$i]); after = (Format-RegState $item @($New.state)[$i]) }
+        })
+    } else {
+        $was = @{}
+        foreach ($i in @($Old.items)) { $was[$i.setting] = $i.now }
+        $rows = @($New.items | ForEach-Object { [pscustomobject]@{ setting = $_.setting; before = "$($was[$_.setting])"; after = "$($_.now)" } })
+    }
+    @($rows | Where-Object { $_.before -ne $_.after })
+}
+
+# One line of the report: result is changed, restart, reset, failed, restored or same
+function New-ChangeRecord($C, [string]$Result, [string]$Note, $Values) {
+    [pscustomobject]@{ id = $C.id; area = $C.area; title = $C.title; why = $C.why; result = $Result; note = $Note; values = @($Values | Where-Object { $_ }) }
+}
+
+$PolicyNote = 'It does not have the value that was set here. A Group Policy may set it.'
+
+# Which of $QuickChecks to look at on this machine. $Skipped gets the others, with the reason
+function Get-QuickIds($All, $Catalog, $Accepted, $Ctx, $Skipped) {
+    # this makes Windows stop as soon as it can't write the Security log, so don't write more into it
+    $stops = (Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' 'CrashOnAuditFail').value
+    if ($stops) { Write-Log 'Left out: more security events, because this computer stops when it cannot write the Security log (CrashOnAuditFail)' }
+    $policy = try { Get-CtxAudit $Ctx } catch { $null }   # what goes wrong there is an error of each check
+    foreach ($id in $QuickChecks) {
+        $c = @($All | Where-Object { $_.id -eq $id })[0]
+        if (-not $c) { continue }
+        $why = if (-not @($Catalog | Where-Object { $_.id -eq $id }).Count -or ($c.kind -eq 'audit' -and $policy -and -not $policy.ContainsKey($c.guid))) {
+            'Not for this version or role of Windows.'
+        } elseif (Test-IdMatch $id $c.area $Accepted) { 'Accepted as it is (hardening_exclude in the config of this computer).'
+        } elseif (($Only -and -not (Test-IdMatch $id $c.area $Only)) -or (Test-IdMatch $id $c.area $Exclude)) { 'Left out with -Only or -Exclude.'
+        } elseif ($stops -and ($id -like 'AUD-*' -or $id -eq 'LSA-12')) { 'This computer stops when it cannot write the Security log (CrashOnAuditFail), so no more events are written into it.' }
+        if ($why) { $Skipped.Add([pscustomobject]@{ id = $id; title = $c.title; reason = $why }) } else { $id }
+    }
+}
+
+# The backups that -Undo means, the latest first
+function Get-UndoFiles([string]$Which) {
+    $files = @($Which)
+    if ($Which -eq 'last' -or $Which -eq 'quick') {
+        $files = @(Get-ChildItem -Path $BackupDir -Filter 'backup-*.json' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { $_.FullName })
+        # quick: every run of -Apply quick, so that the values from before the first one come back
+        if ($Which -eq 'quick') { $files = @($files | Where-Object { (Get-Content -Path $_ -Raw | ConvertFrom-Json).level -eq 'quick' }) }
+        else { $files = @($files | Select-Object -First 1) }
+    }
+    if (-not $files.Count -or -not (Test-Path $files[0])) {
+        if ($Which -eq 'quick') { throw 'there is nothing to undo: no changes of the safe hardening are left on this computer' }
+        throw "no backup to undo ($Which): backups are in $BackupDir"
+    }
+    $files
+}
+
+# Puts the old values back, and returns a record of each check
+function Invoke-Undo([string]$Which, $All, $Errs) {
     $byId = @{}
     foreach ($c in $All) { $byId[$c.id] = $c }
-    $items = @($b.changes)
-    [array]::Reverse($items)
-    $done = @()
-    Write-Log "undo: $($items.Count) changes from $file"
-    foreach ($x in $items) {
-        $c = $byId[$x.id]
-        if (-not $c) { $Errs.Add("undo $($x.id): unknown check"); continue }
-        if ($DryRun) { Write-Log "  would undo $($x.id) $($c.title)"; continue }
-        try {
-            Invoke-Restore $c $x.state
-            $done += $x.id
-            Write-Log "  undone $($x.id) $($c.title)"
-        } catch { $Errs.Add("undo $($x.id): $($_.Exception.Message)") }
+    $before = [ordered]@{}; $goal = @{}; $failed = @{}
+    $ctx = New-Context
+    foreach ($file in @(Get-UndoFiles $Which)) {
+        $backup = Get-Content -Path $file -Raw | ConvertFrom-Json
+        $items = @($backup.changes)
+        [array]::Reverse($items)
+        Write-Log "undo: $($items.Count) changes from $file"
+        $open = @()
+        foreach ($x in $items) {
+            $c = $byId[$x.id]
+            if (-not $c) { $Errs.Add("undo $($x.id): unknown check"); $open += $x; continue }
+            if ($DryRun) { Write-Log "  would undo $($x.id) $($c.title)"; continue }
+            try {
+                if (-not $before.Contains($x.id)) { $before[$x.id] = Test-Check $c $ctx }
+                Invoke-Restore $c $x.state
+                $goal[$x.id] = $x.state
+                Write-Log "  undone $($x.id) $($c.title)"
+            } catch {
+                $failed[$x.id] = $_.Exception.Message
+                $Errs.Add("undo $($x.id): $($_.Exception.Message)")
+                $open += $x
+            }
+        }
+        if ($DryRun) { continue }
+        $leaf = Split-Path $file -Leaf
+        if ($leaf -notlike 'backup-*') { continue }   # a copy with a name of its own stays as it is
+        Copy-Item $file (Join-Path (Split-Path $file) ($leaf -replace '^backup-', 'undone-')) -Force
+        if ($open.Count) {   # what could not be put back stays, for another try
+            [array]::Reverse($open)
+            $backup.changes = $open
+            Save-Backup $file $backup
+        } else { Remove-Item $file -Force }
     }
-    if (-not $DryRun) { Move-Item $file ($file -replace 'backup-', 'undone-') -Force }
-    $done
+    $ctx = New-Context
+    foreach ($id in @(@($before.Keys) + @($failed.Keys) | Select-Object -Unique | Sort-Object)) {
+        $c = $byId[$id]
+        $values = @(); $note = "$($failed[$id])"
+        if ($before.Contains($id)) {
+            try {
+                $now = Test-Check $c $ctx
+                $values = @(Get-ChangedValues $c $before[$id] $now)
+            } catch { $now = $null; if (-not $note) { $note = $_.Exception.Message } }
+        }
+        $result = if ($note) { 'failed' } elseif ((Get-StateText $now.state) -ne (Get-StateText $goal[$id])) { 'reset' } elseif ($values.Count) { 'restored' } else { 'same' }
+        if ($result -eq 'reset') { $note = $PolicyNote }
+        New-ChangeRecord $c $result $note $values
+    }
 }
+
+function Get-IdList($Records, [string[]]$Results) { @($Records | Where-Object { $Results -contains $_.result } | ForEach-Object { $_.id } | Sort-Object) }
 
 function Invoke-Main {
     try {
@@ -3520,25 +3642,43 @@ function Invoke-Main {
         foreach ($a in $alsoChecked) { Write-Log "also checked: $a" }
         Write-Log $(if ($cisName) { "CIS numbers from $cisName" } else { 'no CIS numbers for this Windows version' })
         if ($stigName) { Write-Log "STIG IDs from $stigName" }
+        $started = (Get-Date).ToString('s')
         $errs = New-Object Collections.Generic.List[string]
         $undone = @()
+        $records = @()                                        # what was changed or put back, with the values
+        $skipped = New-Object Collections.Generic.List[object]
+        $already = @()
         if ($Undo) {
-            $undone = @(Invoke-Undo $Undo $all $errs)
+            $records = @(Invoke-Undo $Undo $all $errs)
+            $undone = @(Get-IdList $records 'restored', 'same')
+            if (-not $DryRun) {
+                $n = @(Get-IdList $records 'restored')
+                Write-Log ("{0} settings put back{1}" -f $n.Count, $(if ($n.Count) { ': ' + ($n -join ', ') } else { ': they had their old values already' }))
+            }
             $ctx = New-Context
         }
 
         $results = @(Invoke-Audit $catalog $ctx $accepted)
+        $passedBefore = if ($Apply) { @($results | Where-Object { $_.status -eq 'pass' }).Count } else { $null }
         $changes = New-Object Collections.Generic.List[object]
         $restart = $false
         if ($Apply) {
             $levels = switch ($Apply) { 'all' { @('safe', 'review') } 'cis' { @('cis') } default { @('safe') } }
+            $quick = @(if ($Apply -eq 'quick') { Get-QuickIds $all $catalog $accepted $ctx $skipped })
             $todo = @($results | Where-Object { $_.status -eq 'fail' -and $levels -contains $_.fix -and
+                ($Apply -ne 'quick' -or $quick -contains $_.id) -and
                 (-not $Only -or (Test-IdMatch $_.id $_.area $Only)) -and -not (Test-IdMatch $_.id $_.area $Exclude) })
+            $already = @($results | Where-Object { $_.status -eq 'pass' -and $quick -contains $_.id } | ForEach-Object { [pscustomobject]@{ id = $_.id; title = $_.title } })
+            foreach ($r in $results | Where-Object { $_.status -eq 'error' -and $quick -contains $_.id }) {
+                $skipped.Add([pscustomobject]@{ id = $r.id; title = $r.title; reason = "It could not be read: $($r.error)" })
+            }
+            $was = @{}; $failedFix = @{}
+            foreach ($r in $todo) { $was[$r.id] = $r }
             $left = @($results | Where-Object { $_.status -eq 'fail' -and $_.fix -eq 'review' -and $Apply -eq 'safe' -and
                 (-not $Only -or (Test-IdMatch $_.id $_.area $Only)) })
             Write-Log ("{0}: {1} checks to fix" -f $(if ($DryRun) { '-Apply -DryRun, changing nothing' } else { "-Apply $Apply" }), $todo.Count)
             $backupFile = Join-Path $BackupDir ('backup-{0}.json' -f (Get-Date).ToString('yyyyMMdd-HHmmss'))
-            $backup = [ordered]@{ created = (Get-Date).ToString('s'); host = $hi.host; agent = "vulnagent-harden $VERSION"; changes = @() }
+            $backup = [ordered]@{ created = (Get-Date).ToString('s'); level = $Apply; host = $hi.host; agent = "vulnagent-harden $VERSION"; changes = @() }
             foreach ($r in $todo) {
                 if ($DryRun) {
                     Write-Log "  would fix $($r.id) $($r.title)"
@@ -3554,18 +3694,21 @@ function Invoke-Main {
                     if ($r.check.reboot) { $restart = $true }
                     Write-Log "  fixed $($r.id) $($r.title)"
                 } catch {
+                    $failedFix[$r.id] = $_.Exception.Message
                     $errs.Add("$($r.id): $($_.Exception.Message)")
                 }
             }
             if ($left.Count) {
                 Write-Log ("  {0} failed checks are marked 'review' and need -Apply all: {1}" -f $left.Count, (($left | ForEach-Object { $_.id }) -join ', '))
             }
-            if ($changes.Count -and -not $DryRun) {
-                Write-Log "  backup of the old values: $backupFile (undo: vulnagent-harden.ps1 -Undo last)"
+            if ($todo.Count -and -not $DryRun) {
+                Write-Log "  backup of the old values: $backupFile (undo: vulnagent-harden.ps1 -Undo $(if ($Apply -eq 'quick') { 'quick' } else { 'last' }))"
                 $ctx = New-Context
                 $results = @(Invoke-Audit $catalog $ctx $accepted)
                 $ids = @($changes | ForEach-Object { $_.id })
-                foreach ($r in $results) {
+                $records = @(foreach ($r in $results | Where-Object { $was.ContainsKey($_.id) }) {
+                    $result, $note = if ($failedFix.ContainsKey($r.id)) { 'failed', $failedFix[$r.id] } elseif ($r.status -eq 'error') { 'failed', $r.error }
+                                     elseif ($r.status -ne 'fail') { 'changed', '' } elseif ($r.check.reboot) { 'restart', 'Takes effect after a restart.' } else { 'reset', $PolicyNote }
                     if ($ids -contains $r.id) {
                         $r.changed = $true
                         if ($r.status -eq 'fail') {
@@ -3573,10 +3716,17 @@ function Invoke-Main {
                             Write-Log "  $($r.id) still fails after the change ($msg)"
                         }
                     }
-                }
+                    New-ChangeRecord $r.check $result $note $(if ($r.status -ne 'error') { Get-ChangedValues $r.check $was[$r.id] $r })
+                })
                 if ($restart) { Write-Log 'RESTART NEEDED to finish some of the changes (not restarting automatically)' }
             }
+            if ($Apply -eq 'quick' -and -not $DryRun) {
+                $n = @(Get-IdList $records 'changed', 'restart')
+                Write-Log ("{0} settings changed{1}" -f $n.Count, $(if ($n.Count) { ': ' + ($n -join ', ') } elseif (-not $todo.Count) { ': they were all set already' } else { '' }))
+            }
         }
+        $reset = @(Get-IdList $records 'reset')
+        if ($reset.Count) { Write-Log "$($reset.Count) settings did not take the value: $($reset -join ', ') (a Group Policy may set them)" }
         foreach ($r in $results | Where-Object { $_.status -eq 'error' }) { $errs.Add("$($r.id): $($r.error)") }
         foreach ($e in $errs) { Write-Log "ERROR $e" }
 
@@ -3594,6 +3744,14 @@ function Invoke-Main {
             name = 'vulnagent-harden'; type = $SCAN_TYPE; version = $VERSION
             description = '{0} - {1}: {2} of {3} checks pass ({4}%), {5} fail' -f $hi.host, (Get-BaselineName $hi), $passed, $applicable.Count, $score, $failed.Count
             findings = $findings.ToArray()
+        }
+        if (($Apply -or $Undo) -and -not $DryRun) {
+            # the windows agent sends this to DefectDojo, which shows it as the report of the action
+            Write-JsonFile (Join-Path $DataDir 'reports\hardening-changes.json') ([ordered]@{
+                kind = $(if ($Undo) { 'undo' } else { 'apply' }); level = $(if ($Undo) { $Undo } else { $Apply }); started = $started; finished = (Get-Date).ToString('s')
+                host = $hi.host; system = "$($hi.os) (build $($hi.build), $($hi.role))"; agent = "vulnagent-harden $VERSION"; baseline = (Get-BaselineName $hi)
+                restart_needed = $restart; checks = $applicable.Count; passed_before = $passedBefore; passed_after = $passed
+                settings = @($records); already = @($already); skipped = $skipped.ToArray() })
         }
         $report = [ordered]@{
             agent = "vulnagent-harden $VERSION"; generated = (Get-Date).ToString('s'); host = $hi.host; system = $hi
