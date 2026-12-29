@@ -63,11 +63,13 @@
     With -CheckActions it does something else: it asks DefectDojo whether an
     administrator wants something from this machine, and does it. install.ps1
     sets that up as the "vulnagent-actions" scheduled task, every 5 minutes.
-    There are four actions: scan, install the security updates, restart, and
-    the hardening check. DefectDojo sends only the name; what it means is
-    written here, so no other command can come from there. Without a checked
-    certificate, only the scan and the hardening check are accepted. To turn
-    it all off, set remote_actions to false in the config.
+    There are six actions: scan, install the security updates, restart, the
+    hardening check, apply the safe hardening, and undo it. DefectDojo sends
+    only the name; what it means is written here, so no other command can come
+    from there. The last two also send a report: every setting with its value
+    before and after. Without a checked certificate, only the scan and the
+    hardening check are accepted. To turn it all off, set remote_actions to
+    false in the config.
 
     Both log to C:\ProgramData\vulnagent\vulnagent.log. The only network access
     is to Windows Update or WSUS, endoflife.date, winget's sources, OSV.dev
@@ -129,7 +131,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.3.0'
+$VERSION = '1.4.0'
 $SCAN_TYPE = 'Generic Findings Import'
 $EOL_API = 'https://endoflife.date/api/'
 $OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
@@ -1703,7 +1705,7 @@ function Send-ActionRequest($Cfg, [string]$Path, $Body) {
     $req = @{
         Uri = "$("$($Cfg.url)".TrimEnd('/'))/api/v2/vulnagent/actions/$Path/"; Method = 'Post'
         Headers = @{ Authorization = "Token $tok"; Accept = 'application/json' }; ContentType = 'application/json; charset=utf-8'
-        Body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Body -Depth 4 -Compress))
+        Body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Body -Depth 8 -Compress))
         UseBasicParsing = $true; TimeoutSec = 60; UserAgent = "vulnagent-win/$VERSION"
     }
     if (-not $Cfg.verify_tls) {
@@ -1720,11 +1722,12 @@ function Get-RefusedActions($Cfg) {
     $no = [ordered]@{}
     if (-not $Cfg.verify_tls -or "$($Cfg.url)" -notmatch '^https://') {
         $why = "it doesn't check the certificate of the DefectDojo server, so this could come from somebody else on the network. Install the agent again with the certificate check on."
-        $no.updates = $why; $no.restart = $why
+        foreach ($n in 'updates', 'restart', 'harden', 'unharden') { $no[$n] = $why }
     }
     if (-not (Test-Path (Join-Path $PSScriptRoot 'vulnagent-harden.ps1')) -or
         -not (Get-ScheduledTask -TaskName 'vulnagent-hardening' -ErrorAction SilentlyContinue)) {
         $no.hardening = 'the hardening check is turned off there.'
+        $no.harden = $no.hardening
     }
     $no
 }
@@ -1738,13 +1741,22 @@ function Invoke-ActionScript([string]$Script, [string[]]$Arguments) {
     ConvertTo-ActionResult $LASTEXITCODE $out
 }
 
+# The same for what changes settings, with the report that it writes: every setting with its old and new value
+function Invoke-ActionHardening([string[]]$Arguments) {
+    $file = Join-Path $DataDir 'reports\hardening-changes.json'
+    Remove-Item $file -Force -ErrorAction SilentlyContinue   # not the one of another run
+    $res = Invoke-ActionScript 'vulnagent-harden.ps1' $Arguments
+    $report = try { if (Test-Path $file) { Get-Content -Path $file -Raw -Encoding UTF8 | ConvertFrom-Json } } catch { Write-Log "cannot read ${file}: $($_.Exception.Message)" }
+    [pscustomobject]@{ state = $res.state; message = $res.message; report = $report }
+}
+
 function ConvertTo-ActionResult([int]$ExitCode, [string[]]$Lines) {
     $state = switch ($ExitCode) { 0 { 'done' } 2 { 'partial' } default { 'failed' } }
     $text = $Lines -join "`n"
     # the scan after the updates can be fine when the updates are not
     if ($text -match '(?m)^ERROR patch:') { $state = 'failed' }
     elseif ($text -match '(?m)^patch: (\d+) installed, [1-9]\d* failed') { $state = if ($Matches[1] -eq '0') { 'failed' } else { 'partial' } }
-    $told = @($Lines | Where-Object { $_ -match '^(ERROR |patch: |RESTART NEEDED|\d+ findings: |\d+ of \d+ checks pass|uploaded to DefectDojo)' })
+    $told = @($Lines | Where-Object { $_ -match '^(ERROR |patch: |RESTART NEEDED|\d+ findings: |\d+ of \d+ checks pass|\d+ settings (changed|put back|did not take)|Left out: |uploaded to DefectDojo)' })
     if (-not $told.Count) { $told = @($Lines | Select-Object -Last 5) }
     [pscustomobject]@{ state = $state; message = (Get-Clip ($told -join "`n") 3000) }
 }
@@ -1760,7 +1772,7 @@ function Invoke-ActionRestart {
 
 # What the last run left behind: nothing, a restart, a result that DefectDojo didn't get, or an action that was cut off
 function Get-UnfinishedAction($Record, [datetime]$LastBoot, [datetime]$Now) {
-    if ($Record.state) { return [pscustomobject]@{ state = $Record.state; message = $Record.message } }
+    if ($Record.state) { return [pscustomobject]@{ state = $Record.state; message = $Record.message; report = $Record.report } }
     if ($Record.name -ne 'restart') {
         return [pscustomobject]@{ state = 'failed'; message = 'The agent was stopped before this was finished: the computer was switched off or restarted, or it took more than 4 hours.' }
     }
@@ -1778,8 +1790,14 @@ function Read-ActionRecord {
 }
 
 # Tell DefectDojo how it went. False when it must be tried again.
-function Send-ActionResult($Cfg, [string]$Machine, $Record, [string]$State, [string]$Message) {
-    $a = Send-ActionRequest $Cfg "$($Record.id)/result" ([ordered]@{ machine = $Machine; state = $State; message = $Message })
+function Send-ActionResult($Cfg, [string]$Machine, $Record, $Result) {
+    $body = [ordered]@{ machine = $Machine; state = "$($Result.state)"; message = "$($Result.message)" }
+    if ($Result.report) { $body.report = $Result.report }
+    $a = Send-ActionRequest $Cfg "$($Record.id)/result" $body
+    if ($Result.report -and ($a.status -eq 400 -or $a.status -eq 413)) {   # better without the report than never
+        $body.Remove('report')
+        $a = Send-ActionRequest $Cfg "$($Record.id)/result" $body
+    }
     # 404, 409: DefectDojo no longer has this machine or this action, so there is nobody to tell
     if ($a.status -eq 200 -or $a.status -eq 404 -or $a.status -eq 409) { return $true }
     Write-Log "cannot report action $($Record.id) to DefectDojo, trying again later: $($a.error)"
@@ -1795,7 +1813,7 @@ function Invoke-ActionCheck($Cfg, $HostInfo) {
     if ($r -and $r.id) {
         $left = Get-UnfinishedAction $r (Get-LastBoot) (Get-Date)
         if (-not $left) { return 0 }
-        if (-not (Send-ActionResult $Cfg $machine $r $left.state $left.message)) { return 2 }
+        if (-not (Send-ActionResult $Cfg $machine $r $left)) { return 2 }
         Write-Log "action $($r.id) ($($r.name)): $($left.state)"
         Remove-Item $ActionRecord -Force
     }
@@ -1822,6 +1840,8 @@ function Invoke-ActionCheck($Cfg, $HostInfo) {
                     'scan'      { Invoke-ActionScript 'vulnagent-win.ps1' @('-NoPatch') }
                     'updates'   { Invoke-ActionScript 'vulnagent-win.ps1' @('-InstallUpdates', 'security', '-Only', 'scan') }
                     'hardening' { Invoke-ActionScript 'vulnagent-harden.ps1' @() }
+                    'harden'    { Invoke-ActionHardening @('-Apply', 'quick') }
+                    'unharden'  { Invoke-ActionHardening @('-Undo', 'quick') }
                     'restart'   { Invoke-ActionRestart }
                     default     { [pscustomobject]@{ state = 'failed'; message = "This version of the agent ($VERSION) doesn't know this action." } }
                 }
@@ -1829,12 +1849,13 @@ function Invoke-ActionCheck($Cfg, $HostInfo) {
         } catch { [pscustomobject]@{ state = 'failed'; message = $_.Exception.Message } }
         Write-Log "action $($r.id) ($($r.name)): $($res.state)"
         if ($res.state -eq 'running') {
-            [void](Send-ActionResult $Cfg $machine $r $res.state $res.message)
+            [void](Send-ActionResult $Cfg $machine $r $res)
             return 0   # the next run after the restart reports the end
         }
         $r.state = $res.state; $r.message = $res.message
+        if ($res.report) { $r.report = $res.report }
         Write-JsonFile $ActionRecord $r
-        if (-not (Send-ActionResult $Cfg $machine $r $res.state $res.message)) { return 2 }
+        if (-not (Send-ActionResult $Cfg $machine $r $res)) { return 2 }
         Remove-Item $ActionRecord -Force
     }
     0

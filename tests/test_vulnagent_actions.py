@@ -32,7 +32,20 @@ class ServerTest(unittest.TestCase):
     def test_an_agent_reports_only_a_result(self):
         for state in ("waiting", "cancelled", "expired", "", None, ["done"]):
             self.assertIsNone(actions.clean_result({"machine": "pc", "state": state}))
-        self.assertEqual(actions.clean_result({"machine": "pc", "state": "done", "message": "a\0b" * 9000}), ("pc", "done", ("ab" * 9000)[:4000]))
+        self.assertEqual(actions.clean_result({"machine": "pc", "state": "done", "message": "a\0b" * 9000}), ("pc", "done", ("ab" * 9000)[:4000], None))
+
+    def test_a_report_holds_only_what_the_page_shows(self):
+        for bad in (None, [], "x", {}, {"kind": "other"}):
+            self.assertIsNone(actions.clean_report(bad))
+        empty = actions.clean_report({"kind": "undo", "settings": "x", "already": [1, None], "checks": -1, "passed_after": True, "extra": "x"})
+        self.assertEqual((empty["settings"], empty["already"], empty["skipped"], empty["checks"], empty["passed_after"]), ([], [], [], None, None))
+        self.assertNotIn("extra", empty)
+        row = {"id": "SYS-01", "title": "t\0", "result": "bogus", "values": [{"setting": "a" * 900, "before": 1, "after": None, "x": 1}], "x": 1}
+        clean = actions.clean_report({"kind": "apply", "settings": [row] * 900})
+        self.assertEqual(len(clean["settings"]), 500)
+        self.assertEqual(clean["settings"][0], {"id": "SYS-01", "area": "", "title": "t", "why": "", "note": "", "result": "failed",
+                                                "values": [{"setting": "a" * 500, "before": "1", "after": ""}]})
+        self.assertEqual(actions.clean_report(json.loads(json.dumps(clean))), clean)
 
     def test_the_agent_knows_the_same_actions(self):
         known = re.search(r"switch -CaseSensitive \(\$r\.name\) \{(.*?)default", AGENT, re.S)[1]
@@ -40,12 +53,22 @@ class ServerTest(unittest.TestCase):
         version = re.search(r"(?m)^\$VERSION = '([\d.]+)'", AGENT)[1]
         self.assertGreaterEqual([int(n) for n in version.split(".")], [int(n) for n in actions.FIRST_VERSION.split(".")])
 
+    def test_an_old_agent_is_not_asked_for_a_newer_action(self):
+        def why(version, action, **refuses):
+            return actions.refusal({"version": version, "refuses": refuses}, action) or ""
+        for version in ("1.2.0", "1.3.0", "1.3.10", "", "x", "1..4", "1.4.0b"):
+            self.assertIn("1.4.0 or later", why(version, "harden"), version)
+            self.assertEqual(why(version, "scan"), "")
+        for version in ("1.4.0", "1.10.0", "2"):
+            self.assertEqual(why(version, "harden"), "", version)
+        self.assertEqual(why("1.4.0", "harden", harden="off"), "off")
+
     def test_the_tab_is_for_administrators(self):
         self.assertRegex(actions.tab(""), r"^\{% if request\.user\.is_superuser %\}")
 
 
 class FakeDojo(http.server.BaseHTTPRequestHandler):
-    waiting, asked, results, answer = [], [], [], 200
+    waiting, asked, results, reports, answer, no_reports = [], [], [], [], 200, False
 
     def do_POST(self):
         cls = type(self)
@@ -54,10 +77,16 @@ class FakeDojo(http.server.BaseHTTPRequestHandler):
             cls.asked.append(body)
             reply = {"action": cls.waiting.pop(0) if cls.answer == 200 and cls.waiting else None}
         else:
+            cls.reports.append(body.get("report"))
+            if body.get("report") and cls.no_reports:
+                return self.reply(400, {})
             cls.results.append((int(self.path.split("/")[-3]), body["state"], body["message"]))
             reply = {"ok": True}
+        return self.reply(cls.answer, reply)
+
+    def reply(self, code, reply):
         data = json.dumps(reply).encode()
-        self.send_response(cls.answer)
+        self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -83,7 +112,7 @@ function shutdown.exe { Add-Content (Join-Path $DataDir 'ran.txt') "shutdown $($
 @unittest.skipUnless(shutil.which("pwsh"), "pwsh is not installed")
 class AgentTest(unittest.TestCase):
     def setUp(self):
-        self.dojo = type("Dojo", (FakeDojo,), {"waiting": [], "asked": [], "results": []})
+        self.dojo = type("Dojo", (FakeDojo,), {"waiting": [], "asked": [], "results": [], "reports": []})
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.dojo)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.dir = tempfile.mkdtemp()
@@ -122,6 +151,36 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(self.file("actions.json"), "")
         self.assertIn("scan, asked for by admin", self.file("vulnagent.log"))
 
+    def test_hardening_and_its_undo(self):
+        self.wants("harden", "unharden")
+        self.assertEqual(self.run_agent()[0], 0)
+        self.assertEqual(self.file("ran.txt").splitlines(), ["vulnagent-harden.ps1 -Apply quick", "vulnagent-harden.ps1 -Undo quick"])
+        self.assertEqual(self.dojo.reports, [None, None])
+
+    REPORT = {"kind": "apply", "settings": [{"id": "SYS-01", "result": "changed", "values": [{"setting": "a", "before": "\u00e9", "after": "1"}]}],
+              "already": [], "skipped": [{"id": "x", "title": "y", "reason": "z"}]}
+    # writes a report, but only for -Apply: the undo must not send the old one
+    WRITES = """function Invoke-ActionScript([string]$Script, [string[]]$Arguments) {
+        if ($Arguments[0] -eq '-Apply') { New-Item -ItemType Directory -Force (Join-Path $DataDir 'reports') | Out-Null
+            [IO.File]::WriteAllText((Join-Path $DataDir 'reports/hardening-changes.json'), '%s') }
+        [pscustomobject]@{ state = 'done'; message = 'fine' } }"""
+
+    def test_sends_the_report_of_what_changed(self):
+        writes = self.WRITES % json.dumps(self.REPORT, ensure_ascii=False)
+        self.wants("harden", "unharden")
+        self.assertEqual(self.run_agent(writes)[0], 0)
+        self.assertEqual(self.dojo.reports, [self.REPORT, None])
+        self.wants("harden")
+        self.dojo.reports.clear()
+        self.assertEqual(self.run_agent(writes + "\nfunction Send-ActionResult { $false }")[0], 2)
+        self.assertEqual(self.run_agent()[0], 0)  # sent the next time, still whole
+        self.assertEqual(self.dojo.reports, [self.REPORT])
+        self.wants("harden")
+        self.dojo.no_reports = True
+        self.dojo.results.clear()
+        self.assertEqual(self.run_agent(writes)[0], 0)
+        self.assertEqual(self.dojo.results, [(1, "done", "fine")])
+
     def test_runs_nothing_that_it_does_not_know(self):
         self.wants("format C:", "SCAN", "../x", "")
         self.run_agent()
@@ -149,15 +208,16 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(self.dojo.results[-1][:2], (1, "failed"))
         self.assertIn("did not restart", self.dojo.results[-1][2])
 
-    def test_refuses_updates_and_restart_without_a_checked_certificate(self):
+    def test_refuses_every_change_without_a_checked_certificate(self):
         real = re.search(r"^function Get-RefusedActions.*?^\}", AGENT, re.S | re.M)[0]
         real = real.replace("$PSScriptRoot", "'%s'" % os.path.join(ROOT, "windows"))
-        self.wants("updates", "restart", "scan")
+        self.wants("updates", "restart", "harden", "unharden", "scan")
         self.run_agent(real)
         self.assertEqual(self.file("ran.txt").splitlines(), ["vulnagent-win.ps1 -NoPatch"])
-        self.assertEqual([r[1] for r in self.dojo.results], ["failed", "failed", "done"])
-        self.assertEqual(sorted(self.dojo.asked[0]["refuses"]), ["restart", "updates"])
-        for url, verify, want in (("https://d", "$true", ""), ("https://d", "$false", "updates restart"), ("http://d", "$true", "updates restart")):
+        self.assertEqual([r[1] for r in self.dojo.results], ["failed"] * 4 + ["done"])
+        self.assertEqual(sorted(self.dojo.asked[0]["refuses"]), ["harden", "restart", "unharden", "updates"])
+        every = "updates restart harden unharden"
+        for url, verify, want in (("https://d", "$true", ""), ("https://d", "$false", every), ("http://d", "$true", every)):
             out = self.run_agent(real, f"$(Write-Host \"<$(@((Get-RefusedActions @{{ url = '{url}'; verify_tls = {verify} }}).Keys))>\"; 0)")[1]
             self.assertIn(f"<{want}>", out)
 
@@ -199,7 +259,9 @@ class AgentTest(unittest.TestCase):
             (2, ["ERROR Windows Update: 0x8024402C"], "partial"), (3, ["something else"], "failed"),
             (0, ["patch: 2 installed, 0 failed, restart required", "RESTART NEEDED to finish"], "done"),
             (0, ["patch: 2 installed, 1 failed"], "partial"), (0, ["patch: 0 installed, 3 failed"], "failed"),
-            (2, ["ERROR patch: 0x80240438"], "failed"))
+            (2, ["ERROR patch: 0x80240438"], "failed"),
+            (0, ["Left out: more security events", "2 settings changed: AUD-01, SYS-01", "50 of 319 checks pass (15%)"], "done"),
+            (0, ["2 settings put back: AUD-01, SYS-01"], "done"), (3, ["ERROR there is nothing to undo"], "failed"))
         for code, lines, state in cases:
             quoted = ", ".join("'%s'" % line.replace("'", "''") for line in lines)
             out = self.run_agent(check=f"$(Write-Host ((ConvertTo-ActionResult {code} @({quoted})) | ConvertTo-Json -Compress); 0)")[1]

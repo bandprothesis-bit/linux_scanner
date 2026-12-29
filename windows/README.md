@@ -21,7 +21,7 @@ A second script, **vulnagent-harden.ps1**, compares each machine with the **Micr
 
 The same nightly run also finds the **AI agents** on each machine (coding agents, AI editors and extensions, local AI servers such as Ollama, MCP servers) and their risks: servers open to the network, API keys in plain text, agents set to run commands without asking, known vulnerabilities. They go to their own engagement, **ai-agents**. See [AI agent scan](#ai-agent-scan).
 
-An administrator can also start a scan, the security updates, a restart or the hardening check **from the machine's page in DefectDojo**. See [Actions from DefectDojo](#actions-from-defectdojo).
+An administrator can also start a scan, the security updates, a restart, the hardening check or the safe hardening **from the machine's page in DefectDojo**. See [Actions from DefectDojo](#actions-from-defectdojo).
 
 Without DefectDojo, use [Veltrix without a server](../windows-local/README.md): the same checks, with the reports kept on each machine.
 
@@ -87,14 +87,45 @@ Open a machine in DefectDojo (**Assets → All Assets**) and its tab **Actions**
 | **Install security updates** | Installs the missing Windows security updates, then scans. It never restarts the machine: the result says when a restart is needed. |
 | **Restart** | Restarts Windows after 5 minutes. People who are signed in see a message; then their programs are closed, saved or not. To stop it on the machine: `shutdown /a`. |
 | **Run hardening check** | The nightly hardening check. It changes nothing. |
+| **Apply safe hardening** | Turns on the settings of the Microsoft baseline that nobody notices, checks again, and sends a report with every value before and after. See [Safe hardening](#safe-hardening). Needs version 1.4.0 of the agent. |
+| **Undo safe hardening** | Puts back every value that *Apply safe hardening* changed on this machine, also in several runs, and sends the same kind of report. |
 
-The task **vulnagent-actions** asks every 5 minutes over the same HTTPS connection as the uploads, so no port is opened on the machine. DefectDojo sends only the name of an action; what it means is written in `vulnagent-win.ps1`, which knows these four and no others.
+The task **vulnagent-actions** asks every 5 minutes over the same HTTPS connection as the uploads, so no port is opened on the machine. DefectDojo sends only the name of an action; what it means is written in `vulnagent-win.ps1`, which knows these six and no others.
 
-- **Without a checked certificate** (`-Insecure`, or plain HTTP), the agent refuses the updates and the restart, because somebody on the network could pretend to be DefectDojo. The page says so in place of the button. To allow them, trust the server's CA and run the installer with `-CheckCertificate`.
+- **Without a checked certificate** (`-Insecure`, or plain HTTP), the agent refuses the updates, the restart and the safe hardening, because somebody on the network could pretend to be DefectDojo. The page says so in place of the button. To allow them, trust the server's CA and run the installer with `-CheckCertificate`.
 - **Machines that were off:** a restart waits at most 1 hour for the machine, the others 24 hours. Then they expire.
 - **To turn it off** on a machine, run the installer with `-NoActions`. To turn it on again, set `"remote_actions": true` in `defectdojo.json` and run the installer again.
 
 To ask right away instead of within 5 minutes: `Start-ScheduledTask vulnagent-actions`. What was asked and how it went is in `vulnagent.log` too.
+
+### Safe hardening
+
+*Apply safe hardening* is for a click from far away on a machine that nobody tested, so it is stricter than the mark **safe** [below](#applying-the-settings). It sets only this:
+
+| Settings | Effect |
+|---|---|
+| AUD-01 to AUD-30, AUD-40 | More events in the Security log: sign-ins, changes of accounts, groups and policies, started programs (without their command lines), access to file shares and USB drives |
+| AUD-43 | Larger event logs: Security 192 MB, System and Application 32 MB each |
+| FW-04 | Windows Firewall logs connections. It blocks nothing more than before |
+| LSA-01, LSA-02 | No plain-text passwords in memory (WDigest), no LAN Manager hashes of new passwords |
+| LSA-12 | Servers: logs where NTLM is still used. It blocks none |
+| NET-04, NET-05, NET-06, NET-08 | Ignores NetBIOS name release requests, IP source routing and ICMP redirects; signs LDAP requests when the server can |
+| SMB-09, SMB-10 | Windows 11 24H2 and Server 2025: slows down password guessing on file shares, logs connections without signing or encryption |
+| SYS-01 | No AutoRun and AutoPlay |
+| SYS-05, SYS-08 | Keeps two Windows defaults on: protected system objects, and the Mark of the Web |
+
+**Left out on purpose**, although most of it is worth doing after a test:
+
+- What can cut somebody off or stop an older application: SMB 1.0, guest access to shares, LLMNR, NTLM and Kerberos rules, RDP, WinRM, TLS, UAC, printing, password and lockout rules, screen lock, user rights.
+- What an undo can't take back: Defender and attack surface reduction rules (a file that was quarantined stays away).
+- What can write a password into a log: command lines in process events (AUD-41) and PowerShell script block logging (AUD-42).
+
+They stay in the findings, and `-Apply` sets them [on the machine](#applying-the-settings).
+
+- **Report.** In the log on the tab *Actions*: every setting with its value in Windows before and after, read again after the change, plus what was set already, what was left out and why, and what a Group Policy set differently. It can be printed or saved as a PDF.
+- **Undo.** The button *Undo safe hardening*, or on the machine `... vulnagent-harden.ps1 -Undo quick`. It doesn't touch what somebody changed with `-Apply safe`, `all` or `cis`.
+- Accepted deviations (`hardening_exclude`) are left alone. A computer that stops when it can't write the Security log (`CrashOnAuditFail`) gets no more events.
+- In a domain, a Group Policy that sets one of these values wins.
 
 ## Install on many servers
 
@@ -380,9 +411,13 @@ powershell -ExecutionPolicy Bypass -File "C:\Program Files\vulnagent\vulnagent-h
 
 # put back what the last -Apply changed (repeat to go back further)
 ... vulnagent-harden.ps1 -Undo last
+
+# the button "Apply safe hardening" of DefectDojo, and its undo
+... vulnagent-harden.ps1 -Apply quick
+... vulnagent-harden.ps1 -Undo quick
 ```
 
-Before each change the old value is saved in `C:\ProgramData\vulnagent\hardening\backup-<date>-<time>.json`, and `-Undo` puts it back. `-Undo <file>` undoes a specific run. One limitation: password and lockout policy values that did not exist before (for example the lockout duration while lockout was off) cannot be removed again, so they keep the new value.
+Before each change the old value is saved in `C:\ProgramData\vulnagent\hardening\backup-<date>-<time>.json`, and `-Undo` puts it back. `-Undo <file>` undoes a specific run. The values before and after of the last `-Apply` or `-Undo` are in `C:\ProgramData\vulnagent\reports\hardening-changes.json`. One limitation: password and lockout policy values that did not exist before (for example the lockout duration while lockout was off) cannot be removed again, so they keep the new value.
 
 Some settings need a restart: the output then says `RESTART NEEDED`. The script never restarts the machine.
 

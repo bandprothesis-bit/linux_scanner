@@ -72,6 +72,34 @@ try {
     $r = @(Get-Actions 'result')[-1]
     Check "hardening check on request: $($r.state) $($r.message)" ($r.state -in 'done', 'partial' -and $r.message -match 'checks pass')
     Check '... is uploaded' ((Get-Content "$Work\uploads.jsonl" -ErrorAction SilentlyContinue) -match '"hardening"')
+
+    # the safe hardening, its report, and its undo: compared with what Windows itself says
+    $before = Get-Settings
+    Invoke-ActionTask 'harden'
+    $r = @(Get-Actions 'result')[-1]
+    $after = Get-Settings
+    Check "safe hardening on request: $($r.state) $($r.message)" ($r.state -in 'done', 'partial' -and $r.message -match '\d+ settings changed: ')
+    $rows = @($r.report.settings)
+    $rows | Select-Object id, result, note, title | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+    $r.report.skipped | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+    Check "the report has every setting ($($rows.Count) changed, $(@($r.report.already).Count) already set, $(@($r.report.skipped).Count) left out)" ($rows.Count -gt 10 -and -not @($rows | Where-Object { $_.result -ne 'changed' }).Count)
+    $values = @($rows | ForEach-Object { $_.values } | Where-Object { $_ })
+    $diff = @($before.Keys + $after.Keys | Select-Object -Unique | Where-Object { $before[$_] -cne $after[$_] } | Sort-Object)
+    $diff | ForEach-Object { "  $_`: $($before[$_]) -> $($after[$_])" } | Write-Host
+    $unnamed = @($diff | Where-Object { $_ -like 'HKLM\*' -and $_ -notin $values.setting })
+    Check "nothing else changed in the registry $unnamed" (-not $unnamed.Count)
+    Check "every other change is in the report too ($($diff.Count) changes, $($values.Count) values in the report)" ($diff.Count -gt 10 -and $diff.Count -eq $values.Count)
+    Invoke-ActionTask 'unharden'
+    $r = @(Get-Actions 'result')[-1]
+    Check "undo on request: $($r.state) $($r.message)" ($r.state -in 'done', 'partial' -and $r.message -match '\d+ settings put back: ')
+    Check 'its report says that all are put back' ($r.report.kind -eq 'undo' -and @($r.report.settings).Count -eq $rows.Count -and -not @($r.report.settings | Where-Object { $_.result -ne 'restored' }).Count)
+    $now = Get-Settings
+    $diff = @($before.Keys + $now.Keys | Select-Object -Unique | Where-Object { $before[$_] -cne $now[$_] } | ForEach-Object { "$_`: $($before[$_]) -> $($now[$_])" })
+    Check "every setting has its old value again $diff" (-not $diff.Count)
+    Invoke-ActionTask 'unharden'
+    $r = @(Get-Actions 'result')[-1]
+    Check "a second undo does nothing: $($r.message)" ($r.state -eq 'failed' -and $r.message -match 'nothing to undo' -and -not $r.report)
+
     Invoke-ActionTask 'notepad.exe', 'restart'
     $r = @(Get-Actions 'result')
     Check 'an action that it does not know is refused' ($r[-2].state -eq 'failed' -and $r[-2].message -match "doesn't know")
