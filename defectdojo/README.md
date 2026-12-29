@@ -29,6 +29,8 @@ Reporting is one-way. Patching is still controlled by each machine's `/etc/vulna
 
 Customers with **Microsoft Defender for Endpoint** can feed the same DefectDojo without installing anything on their devices. See [DEFENDER.md](DEFENDER.md).
 
+**Printers, switches, firewalls** and other devices that can't have an agent can be scanned over the network every week, from a VM of its own with OpenVAS. It scans only the networks that you enter. See [openvas/README.md](openvas/README.md).
+
 **Which findings to patch first:** a daily job on the DefectDojo server, which the server's `setup.sh` installs, marks the vulnerabilities that attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft. For a missing Windows update it also finds out which CVEs that update fixes. See [server/enrich/README.md](server/enrich/README.md).
 
 ## 1. DefectDojo server (one VM)

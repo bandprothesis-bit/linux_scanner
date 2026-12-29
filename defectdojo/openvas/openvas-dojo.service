@@ -1,0 +1,26 @@
+[Unit]
+Description=Scan the entered networks with OpenVAS and upload the results to DefectDojo
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# newest tests first; without internet access it scans with the ones it has
+ExecStartPre=-+/opt/openvas/update-feed.sh
+ExecStart=/usr/local/sbin/openvas-dojo scan
+# exit 1 = something was not scanned or not uploaded: journalctl -u openvas-dojo
+TimeoutStartSec=infinity
+TimeoutStopSec=3min
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/openvas-dojo
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+SystemCallArchitectures=native

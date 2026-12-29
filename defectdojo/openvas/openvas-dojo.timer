@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly network scan with OpenVAS
+
+[Timer]
+# another time: setup.sh --schedule "Sun 22:00"
+OnCalendar=Sat 20:00
+# a scan that was missed because the server was off waits for the next time: it must not start in
+# working hours by surprise
+Persistent=false
+
+[Install]
+WantedBy=timers.target

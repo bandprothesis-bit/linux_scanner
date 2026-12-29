@@ -1,0 +1,173 @@
+# OpenVAS (Greenbone Community Edition) for vulnagent. From Greenbone's own compose file,
+# https://greenbone.github.io/docs/latest/22.4/container/, with these changes:
+#  - no web interface: scans start only from openvas-dojo, for the networks an administrator entered
+#  - gvmd's control socket is in ./run on the host, for openvas-dojo (root only)
+#  - the scanner uses the server's own network instead of Docker's: it then sees devices as the
+#    server does (also by ARP), and Docker's address translation can't distort the results
+#  - a small, unusual address range for the rest: Docker's default ones can hide a customer's
+#    172.16.0.0/12 network
+#  - no copy of the CVE, CPE and CERT databases (scap-data, cert-bund-data, dfn-cert-data): the scans
+#    don't use them, DefectDojo gets its CVE data elsewhere, and they take 15 GB of disk
+#  - restart after a reboot, and logs that can't fill the disk
+# It opens no port to the network. setup.sh starts it.
+name: openvas
+
+x-service: &service
+  restart: unless-stopped
+  logging: &logging
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-feed: &feed
+  <<: *service
+  environment: { KEEP_ALIVE: 1, FEED_RELEASE: "24.10" }
+
+services:
+  # The feed: the tests and vulnerability data. Each container copies its data into a volume.
+  vulnerability-tests:
+    <<: *feed
+    image: registry.community.greenbone.net/community/vulnerability-tests
+    volumes: [vt_data_vol:/mnt]
+  notus-data:
+    <<: *feed
+    image: registry.community.greenbone.net/community/notus-data
+    volumes: [notus_data_vol:/mnt]
+  data-objects:
+    <<: *feed
+    image: registry.community.greenbone.net/community/data-objects
+    volumes: [data_objects_vol:/mnt]
+  report-formats:
+    <<: *feed
+    image: registry.community.greenbone.net/community/report-formats
+    volumes: [data_objects_vol:/mnt]
+    depends_on:
+      data-objects: { condition: service_healthy }
+
+  gpg-data:
+    image: registry.community.greenbone.net/community/gpg-data
+    logging: *logging
+    volumes: [gpg_data_vol:/mnt]
+
+  redis-server:
+    <<: *service
+    image: registry.community.greenbone.net/community/redis-server
+    volumes: [redis_socket_vol:/run/redis/]
+
+  pg-gvm-migrator:
+    image: registry.community.greenbone.net/community/pg-gvm-migrator:stable
+    logging: *logging
+    volumes:
+      - psql_data_vol:/var/lib/postgresql
+      - psql_socket_vol:/var/run/postgresql
+  pg-gvm:
+    <<: *service
+    image: registry.community.greenbone.net/community/pg-gvm:stable
+    volumes:
+      - psql_data_vol:/var/lib/postgresql
+      - psql_socket_vol:/var/run/postgresql
+    depends_on:
+      pg-gvm-migrator: { condition: service_completed_successfully }
+
+  gvmd:
+    <<: *service
+    image: registry.community.greenbone.net/community/gvmd:stable
+    volumes:
+      - gvmd_data_vol:/var/lib/gvm
+      - data_objects_vol:/var/lib/gvm/data-objects/gvmd
+      - vt_data_vol:/var/lib/openvas/plugins
+      - psql_data_vol:/var/lib/postgresql
+      - ./run/gvmd:/run/gvmd
+      - ospd_openvas_socket_vol:/run/ospd
+      - psql_socket_vol:/var/run/postgresql
+    depends_on:
+      pg-gvm: { condition: service_started }
+      data-objects: { condition: service_healthy }
+      report-formats: { condition: service_healthy }
+
+  configure-openvas:
+    image: registry.community.greenbone.net/community/openvas-scanner:stable
+    logging: *logging
+    volumes:
+      - openvas_data_vol:/mnt
+      - openvas_log_data_vol:/var/log/openvas
+    command:
+      - /bin/sh
+      - -c
+      - |
+        printf "table_driven_lsc = yes\nopenvasd_server = http://127.0.0.1:39390\n" > /mnt/openvas.conf
+        sed "s/127/128/" /etc/openvas/openvas_log.conf | sed 's/gvm/openvas/' > /mnt/openvas_log.conf
+        chmod 644 /mnt/openvas.conf
+        chmod 644 /mnt/openvas_log.conf
+        touch /var/log/openvas/openvas.log
+        chmod 666 /var/log/openvas/openvas.log
+
+  openvasd:
+    <<: *service
+    image: registry.community.greenbone.net/community/openvas-scanner:stable
+    environment:
+      OPENVASD_MODE: service_notus
+      GNUPGHOME: /etc/openvas/gnupg
+      LISTENING: 0.0.0.0:80
+    ports: ["127.0.0.1:39390:80"]
+    volumes:
+      - openvas_data_vol:/etc/openvas
+      - openvas_log_data_vol:/var/log/openvas
+      - gpg_data_vol:/etc/openvas/gnupg
+      - notus_data_vol:/var/lib/notus
+    depends_on:
+      vulnerability-tests: { condition: service_healthy }
+      notus-data: { condition: service_healthy }
+      configure-openvas: { condition: service_completed_successfully }
+      gpg-data: { condition: service_completed_successfully }
+
+  ospd-openvas:
+    <<: *service
+    image: registry.community.greenbone.net/community/ospd-openvas:stable
+    network_mode: host
+    cap_add:
+      - NET_ADMIN # for capturing packets in promiscuous mode
+      - NET_RAW # for raw sockets, used to find out which addresses answer
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+    command:
+      - ospd-openvas
+      - -f
+      - --config
+      - /etc/gvm/ospd-openvas.conf
+      - --notus-feed-dir
+      - /var/lib/notus/advisories
+      - -m
+      - "666"
+    volumes:
+      - gpg_data_vol:/etc/openvas/gnupg
+      - vt_data_vol:/var/lib/openvas/plugins
+      - notus_data_vol:/var/lib/notus
+      - ospd_openvas_socket_vol:/run/ospd
+      - redis_socket_vol:/run/redis/
+      - openvas_data_vol:/etc/openvas/
+      - openvas_log_data_vol:/var/log/openvas
+    depends_on:
+      redis-server: { condition: service_started }
+      gpg-data: { condition: service_completed_successfully }
+      configure-openvas: { condition: service_completed_successfully }
+      vulnerability-tests: { condition: service_healthy }
+      notus-data: { condition: service_healthy }
+
+networks:
+  default:
+    ipam:
+      config: [{ subnet: 198.18.47.0/27 }]
+
+volumes:
+  gpg_data_vol:
+  data_objects_vol:
+  gvmd_data_vol:
+  psql_data_vol:
+  vt_data_vol:
+  notus_data_vol:
+  psql_socket_vol:
+  ospd_openvas_socket_vol:
+  redis_socket_vol:
+  openvas_data_vol:
+  openvas_log_data_vol:
