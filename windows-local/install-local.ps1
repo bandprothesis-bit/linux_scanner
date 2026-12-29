@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Install vulnagent-local for Windows: daily vulnerability, CISA KEV, AI agent
+    Install Veltrix for Windows without a server (vulnagent-local): daily vulnerability, CISA KEV, AI agent
     and MCP server monitoring, no-restart Windows Update automation, and
     workload-aware OS hardening.
 
@@ -107,7 +107,7 @@ if ($Status) {
         & $monLocal -Status
         return
     }
-    Write-Host 'vulnagent-local is not installed yet.'
+    Write-Host 'Veltrix is not installed yet.'
     return
 }
 
@@ -133,9 +133,9 @@ if ($Uninstall) {
     Remove-Item $BinDir -Recurse -Force -ErrorAction SilentlyContinue
     if ($Purge) {
         Remove-Item $DataDir, $OldDataDir -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host 'vulnagent-local removed, including its config, reports and hardening backups.'
+        Write-Host 'Veltrix removed, including its config, reports and hardening backups.'
     } else {
-        Write-Host "vulnagent-local removed ($DataDir kept, with the reports and hardening backups; add -Purge to delete it)."
+        Write-Host "Veltrix removed ($DataDir kept, with the reports and hardening backups; add -Purge to delete it)."
     }
     return
 }
@@ -206,7 +206,7 @@ if ((Test-Path $OldDataDir) -and -not (Test-Path $DataDir)) {
     Write-Host "moved $OldDataDir to $DataDir"
 }
 $cfg = [ordered]@{
-    _comment              = 'vulnagent-local for Windows: reports stay on this machine. See README.md for all options.'
+    _comment              = 'Veltrix for Windows: reports stay on this machine. See README.md for all options.'
     include_runtimes      = $true
     include_winget        = $true
     include_cisa_kev      = $true
@@ -302,7 +302,7 @@ if ($useUnified -and $hasMonitor) {
     $action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument $mArgs
     $settings = New-TaskSettings 3
     Register-ScheduledTask -TaskPath $TaskPath -TaskName $DailyTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-        -Description 'vulnagent-local: daily vulnerability, CISA KEV, AI/MCP scan, no-restart Windows Update, and workload-aware hardening' -Force | Out-Null
+        -Description 'Veltrix: daily vulnerability, CISA KEV, AI/MCP scan, no-restart Windows Update, and workload-aware hardening' -Force | Out-Null
     $delayText = if ($RandomDelayMinutes -gt 0) { " (+ up to $RandomDelayMinutes min)" } else { ' (exact)' }
     Write-Host "scheduled task '$TaskPath$DailyTask' runs daily at $($parsedAt.ToString('HH:mm'))$delayText, retries=2x15m, updates=$($cfg.install_updates) (no restart), auto-harden=$([bool]$AutoHardenSafe)"
 
@@ -313,7 +313,7 @@ if ($useUnified -and $hasMonitor) {
         $catchupAction = New-ScheduledTaskAction -Execute $PowerShellExe -Argument $catchupArgs
         $catchupSettings = New-TaskSettings 3
         Register-ScheduledTask -TaskPath $TaskPath -TaskName $CatchupTask -Action $catchupAction -Trigger $catchupTrigger -Principal $principal -Settings $catchupSettings `
-            -Description 'vulnagent-local: startup catch-up scan if no successful daily scan completed in the last 20 hours' -Force | Out-Null
+            -Description 'Veltrix: startup catch-up scan if no successful daily scan completed in the last 20 hours' -Force | Out-Null
         Write-Host "scheduled task '$TaskPath$CatchupTask' runs 5m after startup (skips if scanned within last 20h)"
     }
 } else {
@@ -323,7 +323,7 @@ if ($useUnified -and $hasMonitor) {
     $action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument "-WindowStyle Hidden -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Agent`" -NoRestart"
     $settings = New-TaskSettings 3
     Register-ScheduledTask -TaskPath $TaskPath -TaskName $LegacyScanTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-        -Description 'vulnagent-local: scan for missing updates, CISA KEV, outdated software, AI agents and MCP servers (no-restart updates when enabled)' -Force | Out-Null
+        -Description 'Veltrix: scan for missing updates, CISA KEV, outdated software, AI agents and MCP servers (no-restart updates when enabled)' -Force | Out-Null
     Write-Host "scheduled task '$TaskPath$LegacyScanTask' runs daily at $($parsedAt.ToString('HH:mm')) (+ up to $RandomDelayMinutes min)$(if (-not $cfg.include_ai_agents) { ', without the AI agent scan' })"
 
     if ($NoHardening) {
@@ -336,7 +336,7 @@ if ($useUnified -and $hasMonitor) {
         $action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument $hArgs
         $settings = New-TaskSettings 1
         Register-ScheduledTask -TaskPath $TaskPath -TaskName $LegacyHardenTask -Action $action -Trigger $hardenTrigger -Principal $principal -Settings $settings `
-            -Description 'vulnagent-local: workload-aware OS hardening check against Microsoft baseline / CIS / STIG' -Force | Out-Null
+            -Description 'Veltrix: workload-aware OS hardening check against Microsoft baseline / CIS / STIG' -Force | Out-Null
         Write-Host "scheduled task '$TaskPath$LegacyHardenTask' runs daily at $hardenAt (+ up to 15 min), $(if ($AutoHardenSafe) { 'auto workload-safe hardening' } else { 'audit only' })"
     }
 }

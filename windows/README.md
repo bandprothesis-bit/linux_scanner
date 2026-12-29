@@ -1,4 +1,4 @@
-# vulnagent for Windows → DefectDojo
+# Veltrix agent for Windows → DefectDojo
 
 A PowerShell agent that reports Windows servers (and PCs) to the same DefectDojo as the Linux agents. It needs nothing beyond what Windows already has: Windows PowerShell 5.1 is built into Windows Server 2016 and later. On Windows Server 2012 R2, install WMF 5.1 first.
 
@@ -23,7 +23,7 @@ The same nightly run also finds the **AI agents** on each machine (coding agents
 
 An administrator can also start a scan, the security updates, a restart or the hardening check **from the machine's page in DefectDojo**. See [Actions from DefectDojo](#actions-from-defectdojo).
 
-Without DefectDojo, use [vulnagent-local](../windows-local/README.md): the same checks, with the reports kept on each machine.
+Without DefectDojo, use [Veltrix without a server](../windows-local/README.md): the same checks, with the reports kept on each machine.
 
 Each machine becomes its own DefectDojo asset in the organization **Windows servers** (DefectDojo 3 calls products *assets* and product types *organizations*; the API and the settings keep the old names). Fixed findings close automatically, new ones are added, and notes and risk acceptances are kept, the same as on Linux.
 
@@ -31,7 +31,7 @@ Defender antivirus signature updates are ignored. Non-security updates are left 
 
 ## Install with the MSI
 
-**[vulnagent.msi](msi/README.md)** asks for the server's IP address, the group and the API key, checks them, and installs everything below. It suits Intune and SCCM too, and has a normal uninstall. The rest of this page installs the same agent with scripts.
+**[veltrix.msi](msi/README.md)** asks for the server's IP address, the group and the API key, checks them, and installs everything below. It suits Intune and SCCM too, and has a normal uninstall. The rest of this page installs the same agent with scripts.
 
 ## Install on one server
 

@@ -28,7 +28,7 @@ try {
     # a file in the place of the folder: install.ps1 fails after the files and the authority are in place
     New-Item -ItemType File -Path $DataDir | Out-Null
     $rc = Invoke-Msi 'failing' "/i `"$Msi`" SERVER=127.0.0.1 GROUP=`"Windows 11`" APIKEY=$Key CACERT=`"$Work\defectdojo-ca.crt`""
-    Check 'a failed installation ends with an error' ($rc -eq 1603 -and (Get-LogText) -match 'vulnagent could not be set up')
+    Check 'a failed installation ends with an error' ($rc -eq 1603 -and (Get-LogText) -match 'Veltrix could not be set up')
     Check '... and is undone' (-not (Test-Path $BinDir) -and -not (Get-Entries) -and -not (Get-Task) -and -not (Test-Trusted) -and -not (Test-Path HKLM:\SOFTWARE\vulnagent))
     Remove-Item $DataDir
 
@@ -103,7 +103,7 @@ try {
     Check 'NOHARDENING=1 removes the hardening task' (-not (Get-Task 'vulnagent-hardening'))
     Check 'NOACTIONS=1 removes the task for the actions' (-not (Get-Task 'vulnagent-actions'))
     $rc = Invoke-Msi 'older' "/i `"$Msi`""
-    Check 'refuses an older version' ($rc -ne 0 -and (Get-LogText) -match 'newer version of vulnagent')
+    Check 'refuses an older version' ($rc -ne 0 -and (Get-LogText) -match 'newer version of Veltrix')
     $rc = Invoke-Msi 'change' "/i `"$NextMsi`" GROUP=`"Windows servers`" NOFIRSTSCAN=1"
     Check 'changes only the group' ($rc -eq 0 -and (Get-Config).product_type -ceq 'Windows servers' -and (Get-Config).api_token -ceq $Key)
     Check '... and hardening and actions stay off' (-not (Get-Task 'vulnagent-hardening') -and -not (Get-Task 'vulnagent-actions'))
@@ -128,6 +128,7 @@ try {
         $rc = Invoke-Msi "over-old-$way" "/i `"$Msi`" NOFIRSTSCAN=1"
         $c = Get-Config
         Check '... the new MSI installs over it without asking' ($rc -eq 0 -and @(Get-Entries).Count -eq 1 -and (Get-Content "$BinDir\vulnagent-win.ps1" -Raw) -match 'CheckActions')
+        Check '... and Installed apps shows it as Veltrix' (@(Get-Entries)[0].DisplayName -ceq 'Veltrix')
         Check '... and keeps server, group, key and time' ($c.url -ceq 'https://127.0.0.1:8443' -and $c.product_type -ceq 'Windows 11' -and $c.api_token -ceq $Key -and (Get-Task).Triggers[0].StartBoundary -match 'T21:10')
         Remove-Item "$Work\actions.jsonl" -ErrorAction SilentlyContinue
         Invoke-ActionTask 'hardening'

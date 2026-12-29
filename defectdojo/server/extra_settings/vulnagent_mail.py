@@ -159,7 +159,7 @@ def send_test(to="", server=None, sender=""):
         msg = "No mail server is set up yet."
         raise MailSettingsError(msg)
     try:
-        EmailMessage("VulnAgent: test email", f"DefectDojo at {settings.SITE_URL} can send email through {using['host']}.\n",
+        EmailMessage("Veltrix: test email", f"DefectDojo at {settings.SITE_URL} can send email through {using['host']}.\n",
                      sender, [to], connection=_connect(using)).send()
     except Exception as e:  # every failure gets a line of help, not an error page
         raise MailSettingsError(explain(e, using, sender)) from None
@@ -175,7 +175,7 @@ def setup(server, sender, to):
     from dojo.models import Notifications, System_Settings  # noqa: PLC0415
     if server["host"].lower() == "smtp.gmail.com":
         server = {**server, "password": server["password"].replace(" ", "")}  # Google shows an app password in four groups
-    sender = f"VulnAgent <{sender}>"
+    sender = f"Veltrix <{sender}>"
     send_test(to, server, sender)
     with transaction.atomic():
         _store(server)
@@ -183,7 +183,7 @@ def setup(server, sender, to):
         system.enable_mail_notifications = True
         system.email_from = sender
         system.mail_notifications_to = to
-        system.team_name = system.team_name or "VulnAgent"  # begins every subject
+        system.team_name = system.team_name or "Veltrix"  # begins every subject
         system.save()
         chosen = Notifications.objects.filter(user=None, product=None, template=False).first() or Notifications()
         events = [f.name for f in Notifications._meta.fields if f.__class__.__name__ == "MultiSelectField"]

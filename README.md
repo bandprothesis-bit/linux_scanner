@@ -1,6 +1,14 @@
-# vulnagent
+# Veltrix
 
-A Linux agent that finds out what is installed on the machine, checks it against public vulnerability databases, and patches what can be patched safely. It is a single Python file that needs only the Python 3.6+ standard library.
+Scans Linux and Windows machines for vulnerabilities, installs updates, and reports to one [DefectDojo portal](defectdojo/server/README.md).
+
+> **The name.** Veltrix was called *VulnAgent* until December 2026. People see the new name everywhere: portal, reports, emails and installer. Commands, files, folders, services, scheduled tasks, the API user, and the tags and engagements in DefectDojo keep the name `vulnagent`. Installed agents, their updates and the history of the findings depend on it, so don't rename those.
+
+The rest of this page is about the Linux agent. See also [Windows](windows/README.md), its [installer](windows/msi/README.md), and [Windows without a server](windows-local/README.md).
+
+## The Linux agent
+
+It finds out what is installed on the machine, checks it against public vulnerability databases, and patches what can be patched safely. It is a single Python file that needs only the Python 3.6+ standard library.
 
 ## What it checks
 

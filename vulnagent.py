@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-vulnagent - Linux vulnerability inventory & auto-patching agent.
+Veltrix (vulnagent) - Linux vulnerability inventory & auto-patching agent.
 
 What it does on every run:
   1. Inventory  - OS packages (dpkg/rpm/apk/pacman), language runtimes
@@ -1688,7 +1688,7 @@ def restart_status(cfg, applied):
             st["actions"].append("needrestart -r a (rc=%d)" % rc)
         if cfg["patch"]["auto_reboot"] and st["reboot_required"]:
             delay = int(cfg["patch"]["reboot_delay_minutes"])
-            run(["shutdown", "-r", "+%d" % delay, "vulnagent: reboot to finish security updates"])
+            run(["shutdown", "-r", "+%d" % delay, "Veltrix: reboot to finish security updates"])
             st["actions"].append("reboot scheduled in %d min" % delay)
     return st
 
@@ -1760,7 +1760,7 @@ def text_report(rep, limit=40, color=False):
     s = rep["summary"]
     out = []
     out.append("=" * 78)
-    out.append("vulnagent report  host=%s  %s" % (rep["host"], rep["generated"]))
+    out.append("Veltrix report  host=%s  %s" % (rep["host"], rep["generated"]))
     out.append("OS: %s  kernel %s  pkg-mgr=%s  osv-ecosystem=%s" % (
         rep["os"].get("name"), rep["kernel"], rep["package_manager"], rep["osv_ecosystem"] or "n/a"))
     out.append("Inventory: %d OS packages | libraries: %s | %d runtimes" % (
@@ -1864,7 +1864,7 @@ def html_report(rep):
     cards = "".join("<div class=card><div class=n style='color:%s'>%d</div>%s</div>" % (sevcol[k], v, k)
                     for k, v in s["by_severity"].items())
     return """<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>vulnagent - %(host)s</title><style>
+<title>Veltrix - %(host)s</title><style>
 :root{--bg:#fff;--fg:#1d1d1f;--mut:#666;--line:#e3e3e3;--card:#f6f6f7}
 @media (prefers-color-scheme:dark){:root{--bg:#141416;--fg:#ececec;--mut:#9a9a9a;--line:#2c2c30;--card:#1e1e22}}
 body{font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px 16px;max-width:1300px;margin:auto}
@@ -1884,7 +1884,7 @@ a{color:inherit}.wrap{overflow-x:auto}li{margin-bottom:8px}</style></head><body>
 <h2>Vulnerabilities (%(nv)d)</h2><div class=wrap><table><tr><th>Severity</th><th>Ecosystem</th><th>Package</th><th>Installed</th><th>Fixed in</th><th>ID</th><th>Summary</th><th>Location</th></tr>%(rows)s</table></div>
 <h2>Remediation plan</h2><ul>%(plan)s</ul></body></html>""" % {
         "host": e(rep["host"]), "os": e(rep["os"].get("name") or ""), "kernel": e(rep["kernel"]),
-        "gen": e(rep["generated"]), "agent": e(rep["agent"]), "cards": cards, "pk": s["vulnerable_packages"],
+        "gen": e(rep["generated"]), "agent": e(rep["agent"].replace("vulnagent", "Veltrix")), "cards": cards, "pk": s["vulnerable_packages"],
         "upd": s["os_updates_pending"], "sec": s["os_security_updates_pending"], "rts": rts,
         "nc": len(rep.get("certificates") or []), "certs": certs,
         "nv": len(rep["findings"]), "rows": "".join(rows), "plan": plan or "<li>nothing to do</li>"}
@@ -1913,7 +1913,7 @@ def notify(rep, cfg):
     s = rep["summary"]
     if n.get("webhook_url") and (s["vulnerabilities"] or s["eol_runtimes"] or not n.get("only_on_findings")):
         sev = ", ".join("%s: %d" % (k, v) for k, v in s["by_severity"].items() if v) or "none"
-        lines = ["*vulnagent* `%s` (%s)" % (rep["host"], rep["os"].get("name")),
+        lines = ["*Veltrix* `%s` (%s)" % (rep["host"], rep["os"].get("name")),
                  "Vulnerabilities: %d (%s), %d new since last run" % (s["vulnerabilities"], sev, s["new_since_last_run"]),
                  "OS updates pending: %d (security %d)%s" % (s["os_updates_pending"], s["os_security_updates_pending"],
                                                               " - patches applied" if s["applied"] else ""),

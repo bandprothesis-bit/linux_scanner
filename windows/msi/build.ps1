@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build vulnagent.msi, and sign it when a certificate is given.
+    Build veltrix.msi, and sign it when a certificate is given.
 
 .DESCRIPTION
     Run on Windows with the .NET SDK 8 or later (https://dotnet.microsoft.com/download).
@@ -47,12 +47,12 @@ try {
     if ($Version) { $options += "-p:AgentVersion=$Version" }
     & dotnet build (Join-Path $PSScriptRoot 'vulnagent.wixproj') -c Release -o $Output --no-incremental --nologo @options
     if ($LASTEXITCODE -ne 0) { throw "the build failed (exit $LASTEXITCODE)" }
-    $msi = Join-Path $Output 'vulnagent.msi'
+    $msi = Join-Path $Output 'veltrix.msi'
     # WiX makes a folder for the language of strings.wxl
-    Move-Item (Join-Path $Output 'en-US\vulnagent.msi') $msi -Force
+    Move-Item (Join-Path $Output 'en-US\veltrix.msi') $msi -Force
     Remove-Item (Join-Path $Output 'en-US') -Recurse
     if ($thumb) {
-        & $signtool.FullName sign /sha1 $thumb /fd SHA256 /tr $TimestampServer /td SHA256 /d vulnagent $msi
+        & $signtool.FullName sign /sha1 $thumb /fd SHA256 /tr $TimestampServer /td SHA256 /d Veltrix $msi
         if ($LASTEXITCODE -ne 0) { throw "could not sign $msi (exit $LASTEXITCODE)" }
     }
 } finally {

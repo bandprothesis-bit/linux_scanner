@@ -85,7 +85,7 @@ from dojo.models import Dojo_User, Product_Type
 from dojo.authorization.models import Global_Role
 from rest_framework.authtoken.models import Token
 u, created = Dojo_User.objects.get_or_create(username="vulnagent", defaults={
-    "first_name": "vulnagent", "last_name": "agents", "email": "vulnagent@localhost", "is_active": True})
+    "first_name": "Veltrix", "last_name": "agents", "email": "vulnagent@localhost", "is_active": True})
 if created:
     u.set_unusable_password()
     u.save()
@@ -112,7 +112,7 @@ enrich_token() {
 from dojo.models import Dojo_User, Product_Type
 from rest_framework.authtoken.models import Token
 u, created = Dojo_User.objects.get_or_create(username="vulnagent-enrich", defaults={
-    "first_name": "vulnagent", "last_name": "CVE data", "email": "vulnagent-enrich@localhost", "is_active": True})
+    "first_name": "Veltrix", "last_name": "CVE data", "email": "vulnagent-enrich@localhost", "is_active": True})
 if created:
     u.set_unusable_password()
     u.save()
@@ -163,7 +163,7 @@ install_cve_data() {
 
 # ---------------------------------------------------------------- branding
 # The logo, symbol and browser tab icon: your files in branding/ (*.svg or *.png), else the
-# VulnAgent ones in branding/default/. And the sidebar links "Support" and "Upgrade to Pro"
+# Veltrix ones in branding/default/. And the sidebar links "Support" and "Upgrade to Pro"
 # hidden. DefectDojo has no setting for either, so
 # docker-compose.override.yml mounts these files over the ones in the nginx image.
 OVERRIDE=docker-compose.override.yml
@@ -285,9 +285,31 @@ run()
 PY
 }
 
+# ---------------------------------------------------------------- name
+# The application was called VulnAgent until December 2026. Put the new name where an earlier
+# setup.sh or the SMTP page saved the old one and people see it: in the emails, and as the name of
+# the two API users. Their user names stay vulnagent and vulnagent-enrich, because the agents' key,
+# the uploads and the rights depend on them. A name that somebody chose stays.
+rename_app() {
+    docker compose exec -T uwsgi python manage.py shell 2>/dev/null <<'PY' | sed -n 's/^RENAMED=//p'
+from dojo.models import Dojo_User, System_Settings
+n = Dojo_User.objects.filter(username__in=["vulnagent", "vulnagent-enrich"], first_name="vulnagent").update(first_name="Veltrix")
+s = System_Settings.objects.get(no_cache=True)
+old = (s.email_from, s.team_name)
+if (s.email_from or "").startswith("VulnAgent <"):
+    s.email_from = s.email_from.replace("VulnAgent <", "Veltrix <", 1)
+if s.team_name == "VulnAgent":
+    s.team_name = "Veltrix"
+if old != (s.email_from, s.team_name):
+    s.save()
+    n += 1
+print("RENAMED=" + ("VulnAgent is now Veltrix in the emails and the names of the API users" if n else "nothing to change"))
+PY
+}
+
 # ---------------------------------------------------------------- menu
 # "AI-Agents" in the Findings menu, only "Active Engagements" in the Engagements menu, "Machines" on
-# the dashboard and no weekly activity there, "VulnAgent" in the browser tab, no text in the footer, and the date of the last scan as the status of the agents' engagements:
+# the dashboard and no weekly activity there, "Veltrix" in the browser tab, no text in the footer, and the date of the last scan as the status of the agents' engagements:
 # extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, the SMTP settings in vulnagent_mail.py and the actions on machines in vulnagent_actions.py, loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
@@ -320,7 +342,7 @@ PY
     else
         echo "   actions on machines not added: extra_settings/vulnagent_actions.py is missing here"
     fi
-    echo "   Findings menu: AI-Agents; Engagements menu: Active Engagements only; dashboard: Machines, no weekly activity; browser tab: VulnAgent; footer: only the logo; engagements: date of the last scan; Findings Groups: report for each group"
+    echo "   Findings menu: AI-Agents; Engagements menu: Active Engagements only; dashboard: Machines, no weekly activity; browser tab: Veltrix; footer: only the logo; engagements: date of the last scan; Findings Groups: report for each group"
 }
 
 # DefectDojo reads extra_settings/ only when it starts. Is the running one older than the files?
@@ -384,7 +406,7 @@ if [ ! -f .env ]; then
     until printf '%s' "$adminpw" | grep -q '[A-Z]' && printf '%s' "$adminpw" | grep -q '[a-z]' && printf '%s' "$adminpw" | grep -q '[0-9]'; do adminpw=$(rand 24); done
     umask 077
     cat > .env <<EOF
-# DefectDojo for vulnagent. Written by setup.sh on $(date -u +%Y-%m-%d). Keep this file secret
+# DefectDojo for Veltrix. Written by setup.sh on $(date -u +%Y-%m-%d). Keep this file secret
 # and back it up: without DD_CREDENTIAL_AES_256_KEY a database backup can't be fully restored.
 
 # version: run ./backup.sh, change it, then run ./setup.sh
@@ -410,7 +432,7 @@ DD_ADMIN_PASSWORD=$adminpw
 # look: hide the sidebar links "Support" and "Upgrade to Pro", DefectDojo's Pro banner and
 # "Book a Pro demo" link, and its GitHub star prompt. Your logo: see branding/README.md.
 BRANDING_HIDE_SUPPORT=true
-# the VulnAgent logo where branding/ has no logo of yours; false = DefectDojo's own
+# the Veltrix logo where branding/ has no logo of yours; false = DefectDojo's own (VULNAGENT is the old name)
 BRANDING_VULNAGENT=true
 DD_OS_MESSAGE_ENABLED=False
 DD_GITHUB_STAR_PROMPT_ENABLED=False
@@ -539,6 +561,10 @@ if [ -f "$UNCHECK_MARK" ]; then
     if [ -n "$done_" ]; then echo "   $done_"; rm -f "$UNCHECK_MARK"
     else echo "WARNING: could not uncheck the options in System Settings: run ./setup.sh again"; fi
 fi
+
+renamed=$(rename_app) || true
+[ -n "$renamed" ] || echo "WARNING: could not change the old name VulnAgent in DefectDojo's settings: run ./setup.sh again"
+[ "${renamed:-nothing to change}" = "nothing to change" ] || echo "   $renamed"
 
 # ---------------------------------------------------------------- 5. agent API user
 tok=""

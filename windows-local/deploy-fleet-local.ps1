@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Install vulnagent-local on many Windows machines at once over PowerShell remoting.
+    Install Veltrix without a server (vulnagent-local) on many Windows machines at once over PowerShell remoting.
 
 .DESCRIPTION
     Run from an admin workstation or jump host, in this folder, as a user who

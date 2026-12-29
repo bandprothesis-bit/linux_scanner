@@ -1,6 +1,6 @@
 # Which findings to patch first
 
-A severity says how bad a vulnerability could be. It does not say whether anybody uses it. `enrich-dojo` adds that to every open vulnagent and Defender finding in DefectDojo, once a day.
+A severity says how bad a vulnerability could be. It does not say whether anybody uses it. `enrich-dojo` adds that to every open Veltrix and Defender finding in DefectDojo, once a day.
 
 It runs **on the DefectDojo server only**. Nothing changes on the scanned Windows and Linux machines.
 

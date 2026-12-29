@@ -105,7 +105,7 @@ namespace Vulnagent.Setup
         {
             bool configured = IsConfigured();
             string server = session["SERVER"].Trim(), group = session["GROUP"].Trim(), key = Server.NormalizeKey(session["APIKEY"]);
-            string how = dialog ? "" : "\n\nmsiexec /i vulnagent.msi /qn SERVER=10.0.0.5 GROUP=\"Windows servers\" APIKEY=...";
+            string how = dialog ? "" : "\n\nmsiexec /i veltrix.msi /qn SERVER=10.0.0.5 GROUP=\"Windows servers\" APIKEY=...";
 
             if (server != "")
             {
@@ -184,7 +184,7 @@ namespace Vulnagent.Setup
                 if (get("NOACTIONS") == "1") args.Add("-NoActions");
                 string error;
                 if (RunInstallScript(session, args, get("APIKEY"), out error) == 0) return ActionResult.Success;
-                using (var rec = new Record(1)) { rec.FormatString = "[1]"; rec[1] = "vulnagent could not be set up: " + error; session.Message(InstallMessage.Error, rec); }
+                using (var rec = new Record(1)) { rec.FormatString = "[1]"; rec[1] = "Veltrix could not be set up: " + error; session.Message(InstallMessage.Error, rec); }
             }
             catch (Exception e) { session.Log("ApplySettings: " + e); }
             return ActionResult.Failure;
@@ -320,7 +320,7 @@ namespace Vulnagent.Setup
         static DialogResult Show(string text, MessageBoxButtons buttons, MessageBoxIcon icon, MessageBoxDefaultButton button = MessageBoxDefaultButton.Button1)
         {
             // in front of the installer's own window
-            return MessageBox.Show(new Owner { Handle = FindWindow("MsiDialogCloseClass", null) }, text, "vulnagent", buttons, icon, button);
+            return MessageBox.Show(new Owner { Handle = FindWindow("MsiDialogCloseClass", null) }, text, "Veltrix", buttons, icon, button);
         }
     }
 }

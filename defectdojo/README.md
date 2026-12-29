@@ -1,6 +1,6 @@
-# vulnagent + DefectDojo
+# Veltrix + DefectDojo
 
-This add-on sends every machine's vulnagent results to one central [DefectDojo](https://github.com/DefectDojo/django-DefectDojo) console. DefectDojo is an open-source (OWASP) vulnerability management web application.
+This add-on sends every machine's results to one central [DefectDojo](https://github.com/DefectDojo/django-DefectDojo) console. DefectDojo is an open-source (OWASP) vulnerability management web application.
 
 After each daily run, `vulnagent-dojo` uploads the report:
 
@@ -11,7 +11,7 @@ After each daily run, `vulnagent-dojo` uploads the report:
 
 What gets uploaded from each machine:
 
-| vulnagent result | DefectDojo finding |
+| Scan result | DefectDojo finding |
 |---|---|
 | Vulnerable OS package (Debian, Ubuntu, Alpine) | One finding per CVE and package, with the fixed version as the mitigation |
 | Vulnerable library (PHP, Java, Python, Node, Ruby) | One finding per vulnerability and location, with the CVE, GHSA and CVSS score |
@@ -57,7 +57,7 @@ sudo DD_API_TOKEN=<your-token> sh defectdojo/install.sh --url https://<vm-ip>:84
 
 This does four things:
 
-- Installs vulnagent itself if it is missing.
+- Installs the agent itself if it is missing.
 - Installs `/usr/local/sbin/vulnagent-dojo`.
 - Writes `/etc/vulnagent/defectdojo.json` (mode 0600, because it holds the token).
 - Hooks the upload into the daily `vulnagent.service` with a systemd drop-in, or into the cron job if systemd is absent.

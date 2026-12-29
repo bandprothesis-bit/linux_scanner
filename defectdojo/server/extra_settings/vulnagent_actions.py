@@ -291,7 +291,9 @@ def urls(prefix=""):
     api = csrf_exempt(never_cache(_api))  # it takes no session, see there
     return [
         re_path(rf"^{prefix}product/(?P<pid>\d{{1,9}})/actions$", never_cache(_page), name=URL_NAME),
-        re_path(rf"^{prefix}vulnagent/actions$", never_cache(_log_page), name=LOG_URL_NAME),
+        re_path(rf"^{prefix}veltrix/actions$", never_cache(_log_page), name=LOG_URL_NAME),
+        re_path(rf"^{prefix}vulnagent/actions$", never_cache(_log_page)),  # its old address, for bookmarks
+        # the agents that are installed ask here: don't rename these two
         re_path(rf"^{prefix}api/v2/vulnagent/actions/take/$", api),
         re_path(rf"^{prefix}api/v2/vulnagent/actions/(?P<number>\d{{1,18}})/result/$", api),
     ]

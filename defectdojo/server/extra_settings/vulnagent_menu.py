@@ -14,7 +14,7 @@
 - "Groups" instead of "Organizations" in the menu and on the pages. The API keeps its names.
 - "Machines" on the dashboard: how many assets the signed-in user may see.
 - No "Weekly activity, displayed by day, of findings you reported" on the dashboard.
-- "VulnAgent" instead of "DefectDojo" as the name in the browser tab, on every page including the
+- "Veltrix" instead of "DefectDojo" as the name in the browser tab, on every page including the
   login page, and a new address for the tab's icon, so that browsers load the icon that setup.sh
   put there instead of the one they remember.
 - No text at the bottom of the pages (version, documentation, license and copyright lines), only
@@ -362,19 +362,42 @@ def _finding_groups_page(directory):
     return {name: page, "vulnagent/group_findings.html": GROUP_FINDINGS}
 
 
-TAB_NAME = "VulnAgent"
+TAB_NAME = "Veltrix"
+IMAGES = "veltrix"  # part of the address of the logo and the tab icon: give it a new value when they change
 
 
 def _browser_tab(page):
-    """base.html with our name in the title and a new address for the icon. Browsers remember a tab
-    icon by its address: Chromium went on showing DefectDojo's after the file had changed."""
+    """base.html with our name in the title and a new address for the icon and the logo. Browsers
+    remember both by their address: Chromium went on showing DefectDojo's icon after the file had
+    changed, and an old logo stays for days."""
     page, found = re.subn(r"(<title>(?:(?!</title>).)*?)\bDefectDojo\b", r"\g<1>" + TAB_NAME, page, count=1, flags=re.S)
     if not found:
         print("vulnagent_menu: no name found in the title of this DefectDojo's pages", file=sys.stderr)
-    page, found = re.subn(r"""(\{% static (["'])dojo/img/favicon\.(?:svg|png)\2 %\})(?=["'])""", r"\1?v=vulnagent", page)
+    page, found = re.subn(r"""(\{% static (["'])dojo/img/favicon\.(?:svg|png)\2 %\})(?=["'])""", rf"\1?v={IMAGES}", page)
     if not found:
         print("vulnagent_menu: no tab icon found in this DefectDojo's pages", file=sys.stderr)
-    return page
+    return _new_logo(page)[0]
+
+
+def _new_logo(page):
+    """The page with the new address of the logo, and how many it has."""
+    return re.subn(r"""(\{% static (["'])dojo/img/logo\.(?:svg|png)\2 %\})(?=["'])""", rf"\1?v={IMAGES}", page)
+
+
+def _logo_pages(directory):
+    """The login page and the cover of DefectDojo's own reports: they have the logo too."""
+    pages = {}
+    for name in ("dojo/login.html", "dojo/report_cover_page.html"):
+        try:
+            with open(os.path.join(directory, name), encoding="utf-8") as f:
+                page, found = _new_logo(f.read())
+        except OSError:
+            found = 0
+        if found:
+            pages[name] = page
+        else:
+            print(f"vulnagent_menu: no logo found in this DefectDojo's {name}", file=sys.stderr)
+    return pages
 
 
 def _reports():
@@ -490,6 +513,7 @@ def _add(templates, reports=None, mail=None, actions=None):
         page = _browser_tab(page)
         if page != shipped:
             pages["base.html"] = page
+        pages.update(_logo_pages(templates[0]["DIRS"][0]))
         pages.update(_status_pages(templates[0]["DIRS"][0]))
         pages.update(_endpoints_page(templates[0]["DIRS"][0]))
         pages.update(_finding_groups_page(templates[0]["DIRS"][0]))
