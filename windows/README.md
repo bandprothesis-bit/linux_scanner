@@ -375,7 +375,7 @@ These checks then show as *Exception* in the report. They are not sent to Defect
 | Key | Default | Meaning |
 |---|---|---|
 | `url`, `api_token` | – | DefectDojo address and API v2 key. |
-| `product_type` | `Windows servers` | DefectDojo organization (product type in the API). For another name, first run `sudo ./setup.sh --organization "<name>"` on the DefectDojo server. |
+| `product_type` | `Windows servers` | DefectDojo organization (product type in the API). *Windows endpoints*, for PCs, is set up on the server too. For another name, first run `sudo ./setup.sh --organization "<name>"` on the DefectDojo server. |
 | `product_name` | `{host}` | The asset's name. `{host}` is the full DNS name, `{short}` the computer name. |
 | `windows_update_source` | `default` | `default` uses the machine's own setting: WSUS if configured, otherwise Windows Update. `windows_update` asks Microsoft directly, bypassing WSUS. `microsoft_update` also covers SQL Server and Office, but only on machines where "updates for other Microsoft products" is enabled. |
 | `include_non_security_updates` | `false` | Also report non-security updates, as Info. |

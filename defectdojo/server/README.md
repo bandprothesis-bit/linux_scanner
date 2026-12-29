@@ -5,7 +5,7 @@ A ready-to-run DefectDojo for the Linux and Windows agents: one folder, one comm
 - **Pinned version:** DefectDojo 3.5.200, with the PostgreSQL 18 and Valkey images that release uses. Upgrades happen when you change `DD_VERSION`.
 - **No default passwords:** `setup.sh` writes random secrets to `.env`. Compose refuses to start without them; DefectDojo's own file falls back to secrets that are public.
 - **HTTPS out of the box:** a certificate from a local CA that `setup.sh` creates, or your own certificate. Port 8080 redirects to 8443.
-- **API user for the agents:** `vulnagent`, which can upload into the organizations *Linux servers* and *Windows servers* and creates one asset per machine there. Its API key is printed at the end.
+- **API user for the agents:** `vulnagent`, which can upload into the groups (organizations) *Linux servers*, *Windows servers* and *Windows endpoints* and creates one asset per machine there. Its API key is printed at the end.
 - **CVE data on every finding:** a daily job marks which vulnerabilities attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft (see [CVE data](#cve-data)).
 - **Images from Docker Hub.** DefectDojo's file pulls through `registry.defectdojo.com`, which logs each pull with your IP address for DefectDojo's sales contact.
 - **Ready for production use:** health checks, restart after a reboot, log rotation, and `backup.sh` and `restore.sh`.
@@ -93,7 +93,7 @@ For many machines, distribute `defectdojo-ca.crt` with Group Policy (*Computer C
 
 The CA can sign certificates for any name, so keep `ca/ca.key` on the server only. It never leaves the `ca` folder and isn't mounted into any container.
 
-After its first upload, each machine appears under *Assets → All Assets*, in the organization *Linux servers* or *Windows servers*. Open a machine's *Engagements* tab to see its scan (`vulnagent`), hardening check (`hardening`) and AI agent scan (`ai-agents`) separately. To see the AI agent findings of all machines, open *Findings → AI-Agents*. For the others, bookmark a tag filter, for example `https://dojo.example.local:8443/finding/open?tags=hardening`.
+After its first upload, each machine appears under *Assets → All Assets*, in the group *Linux servers* or *Windows servers*, or in the one chosen when the agent was installed. *Windows endpoints* is there for PCs: enter it as the group in the MSI, or use `install.ps1 -ProductType "Windows endpoints"`. Open a machine's *Engagements* tab to see its scan (`vulnagent`), hardening check (`hardening`) and AI agent scan (`ai-agents`) separately. To see the AI agent findings of all machines, open *Findings → AI-Agents*. For the others, bookmark a tag filter, for example `https://dojo.example.local:8443/finding/open?tags=hardening`.
 
 DefectDojo 3 calls products *assets* and product types *organizations*. `setup.sh` makes its pages say *Groups* instead of *Organizations*: where this guide or `--organization` says organization, look for *Group* on the pages. The API and the agents' settings keep the old names (`product_type`, `product_name`, `-ProductType`).
 
@@ -118,7 +118,7 @@ Run these in the folder, as root.
 | Let the agents upload into another organization | `./setup.sh --organization "Site B servers"` (created if missing) |
 | Replace the agents' API key | `./setup.sh --new-agent-token` (the old one stops working) |
 | New server certificate (it lasts 825 days) | `./setup.sh --renew-cert` |
-| Set up emails, or send a test email | `./email.sh`, `./email.sh --test` (see [Email notifications](#email-notifications)) |
+| Set up emails, or send a test email | *Configuration → SMTP Settings* in DefectDojo, or `./email.sh`, `./email.sh --test` (see [Email notifications](#email-notifications)) |
 | Apply a new logo from `branding/` | `./setup.sh --branding` |
 
 DefectDojo restarts by itself after a reboot.
@@ -141,13 +141,15 @@ The job has its own user on the server (`enrich-dojo`, without any rights) and i
 
 ## Email notifications
 
-DefectDojo sends no emails until you tell it which mail server to use:
+DefectDojo sends no emails until you tell it which mail server to use. As an administrator (superuser), open *Configuration → SMTP Settings*, enter the mail server, the sign-in, the sender and the recipient, and click *Save and send test email*. Nothing is saved unless the mail server accepts the test email. After that, email notifications are on, without a restart.
+
+`email.sh` does the same from the command line. It asks the same questions, and both change the same settings:
 
 ```bash
 sudo ./email.sh
 ```
 
-It asks for the mail server, the sign-in, the sender and the recipient, then sends a test email. The password isn't shown while you type it. Nothing is changed unless the mail server accepts the test email. Then the sign-in is stored in `.env`, and DefectDojo restarts, which takes about a minute.
+The password is stored in DefectDojo's database, encrypted with `DD_CREDENTIAL_AES_256_KEY` from `.env`. It is never shown again. To send it to another server, port or user name, you have to type it again.
 
 | Mail server | What to enter |
 |---|---|
@@ -156,21 +158,23 @@ It asks for the mail server, the sign-in, the sender and the recipient, then sen
 | Microsoft 365, mailbox and password | `smtp.office365.com`, port 587. Only for now: Microsoft switches password sign-in off [from the end of January 2027](https://techcommunity.microsoft.com/blog/exchange/reminder-smtp-auth-basic-authentication-will-be-disabled-by-default-soon/4583078). An administrator can exempt a mailbox until March 31, 2027. |
 | Gmail, Google Workspace | `smtp.gmail.com`, port 587, the full address, and an [app password](https://support.google.com/accounts/answer/185833) instead of the normal one. App passwords need 2-Step Verification, and an organization can turn them off. |
 
-Use a separate mailbox for this, not a personal one: its password is in `.env`, and in every backup.
+Use a separate mailbox for this, not a personal one: its password is in every backup, together with the key that decrypts it.
 
 These emails go to the address you entered:
 - **After a scan:** the new, reactivated and closed findings, with their severity and links, most severe first. A scan that changed nothing sends no email.
 - **When a risk acceptance expires,** or is about to.
-- **When a finding passes its deadline (SLA):** one email per machine, every morning, from 3 days before to 7 days after the deadline. This is off at first. To switch it on, tick *Enable Notify SLA's Breach for active Findings* in *Configuration → System Settings*. DefectDojo's bell then shows an alert for each of these findings too.
+- **When a finding passes its deadline (SLA):** one email per machine, every morning, from 3 days before to 7 days after the deadline. This is off at first. To switch it on, tick *Enable Finding SLA's* and *Enable Notify SLA's Breach for active Findings* in *Configuration → System Settings*. DefectDojo's bell then shows an alert for each of these findings too. A finding that was reported while *Enable Finding SLA's* was off has no deadline until it is saved again.
 
-DefectDojo can't limit the emails to one severity. To choose other events, open *Configuration → Notifications* and select the scope *System*. For several recipients use a group address, or let each person tick *mail* in their own notification settings: they get emails about the machines they may see, at the address in their DefectDojo profile.
+DefectDojo can't limit the emails to one severity. To choose other events, open *Configuration → Notifications* and select the scope *System*. For several recipients use a group address, or let each person tick *mail* in their own notification settings: they get emails about the machines they may see, at the address in their DefectDojo profile. They can change that address themselves only when *Enable user profile for writing* is ticked in *System Settings*.
 
 | To do this | Run |
 |---|---|
-| Send another test email | `./email.sh --test`, or `./email.sh --test name@example.com` |
-| Change the server, password, sender or recipient | `./email.sh` again |
-| Stop all emails and remove the password from `.env` | `./email.sh --off` |
+| Send another test email | *Send another test email* on the page, `./email.sh --test`, or `./email.sh --test name@example.com` |
+| Change the server, password, sender or recipient | the page, or `./email.sh` again |
+| Stop all emails and forget the password | *Turn off and forget the password* on the page, or `./email.sh --off` |
 | See why an email didn't arrive | `docker compose logs --tail 200 celeryworker` |
+
+On a server where an earlier version of `email.sh` set up the emails, they keep working after an update: the mail server is then still in `.env` (`DD_EMAIL_URL`), and the page shows it. What you save on the page replaces it. Running `./email.sh` or `./email.sh --off` also takes the old password out of `.env`.
 
 ## Backups
 
@@ -179,9 +183,9 @@ sudo ./backup.sh
 ```
 
 This writes `backups/<date>-<time>/` while DefectDojo keeps running:
-- `database.dump`: the PostgreSQL database.
+- `database.dump`: the PostgreSQL database, with the encrypted mail password.
 - `media.tar.gz`: uploaded files.
-- `config.tar.gz`: `.env` with the secrets (and the mail password), the certificates, the CA and your logo (`branding/`).
+- `config.tar.gz`: `.env` with the secrets, the certificates, the CA and your logo (`branding/`).
 - `VERSION`: the DefectDojo version.
 
 Backups older than 14 days are deleted (`--keep 30` to change that). `--dir /mnt/backup` writes them somewhere else.
@@ -215,6 +219,25 @@ sudo ./setup.sh
 ```
 
 The `initializer` container applies the database changes before DefectDojo starts; `setup.sh` waits for it. If you upgrade with `docker compose pull && docker compose up -d` instead, run `sudo ./setup.sh --branding` afterwards. If a release changes the PostgreSQL or Valkey image in DefectDojo's own `docker-compose.yml`, change it here too. Major PostgreSQL versions need a dump and restore, which is what `backup.sh` and `restore.sh` do.
+
+## System Settings on a new installation
+
+A new installation starts with these options of *Configuration → System Settings* unchecked. DefectDojo itself starts with half of them on:
+
+- **Integrations and notifications:** vulnerability Id as a JIRA label, GitHub, Slack, Microsoft Teams, mail and webhook notifications. Saving the *SMTP Settings* page ticks *Enable mail notifications*.
+- **Verified status:** the four *Enforce Verified Status* options. Metrics and grades then count every finding, not only verified ones.
+- **False positives:** false positive history and retroactive false positive history.
+- **Assets and engagements:** asset tag inheritance, benchmarks, similar findings, engagement auto-close, endpoint metadata import, tracked files, finding groups, calendar.
+- **SLA:** finding SLAs and the four SLA notification options. No deadlines are shown or calculated.
+- **Other:** anonymous survey responses, users editing their own profile, table-based filtering and sorting, CVSS3 and CVSS4 display.
+
+The VulnAgent pages (*Vulnerable Endpoints*, *Findings Groups*, the reports) work the same without them. What you tick later stays: `setup.sh` unchecks them only once, on the first installation. An update leaves the settings of an existing server alone. To uncheck them there too:
+
+```bash
+sudo ./setup.sh --uncheck-settings
+```
+
+*Enable mail notifications* stays on if a mail server is set up.
 
 ## Your logo and menu
 
@@ -260,6 +283,8 @@ The *Status* of the agents' engagements shows the date of the last scan, for exa
 | *High-Risk Machines* | Every machine with an open Critical or High vulnerability, or with one that is known to be exploited, and the fix for each. For all groups or one. |
 
 The reports count like *Vulnerable Endpoints*: hardening findings, accepted risks and false positives are left out, and Critical and High per machine are the same numbers. Unlike that page, a machine also counts as high-risk when its only urgent vulnerability is a Medium or Low one that is known to be exploited. The end of each report says how it counts and how many findings it leaves out. The risk of a machine is the severity of its worst open vulnerability, and Critical if one of them is known to be exploited; that comes from the daily CVE job, and the report says so when the job has not run. Machines that were not scanned in the last 7 days are named at the top. Each user gets a report on their own machines only, so sign in with an account that sees all of a customer's machines, and only those, before you make a report for that customer. A saved PDF holds no links to this server. The numbers for these limits are at the top of `extra_settings/vulnagent_reports.py`.
+
+*Configuration → SMTP Settings* is described under [Email notifications](#email-notifications).
 
 *Findings → AI-Agents* is added by `setup.sh` as well: it lists the open findings with the tag `ai-agent`. So is *Machines* on the dashboard: the number of assets that the signed-in user may see. The dashboard no longer has the panel *Weekly activity, displayed by day, of findings you reported*. The browser tab says *VulnAgent* instead of *DefectDojo*, on the login page too. `setup.sh` also removes the text at the bottom of every page (version, documentation link, license and copyright lines) and leaves the logo there; the version is `DD_VERSION` in `.env`, and DefectDojo's license is in [its repository](https://github.com/DefectDojo/django-DefectDojo/blob/master/LICENSE.md). The *Engagements* menu keeps only *Active Engagements*; the other pages still open by their address, for example `/engagement/all`, `/test_type` or `/dev_env`. *Finding Templates* and the whole *Metrics* menu are hidden in the same way: their pages still open at `/template` and `/metrics?date=5&view=dashboard`, and each asset keeps its own *Metrics* tab. To undo all of these, put a `#` before the `_include(...)` line in `extra_settings/local_settings.py`, then run `sudo ./setup.sh`. They are applied again to each DefectDojo version at start, so an upgrade needs nothing extra.
 
@@ -320,7 +345,7 @@ Install Docker on that server from your own package mirror first; `--install-doc
 | `BRANDING_VULNAGENT` | `true` (default): show the VulnAgent logo where `branding/` has no file of yours. `false`: DefectDojo's own. |
 | `DD_OS_MESSAGE_ENABLED`, `DD_GITHUB_STAR_PROMPT_ENABLED` | `False` (default here; DefectDojo's own default is `True`): no Pro banner, *Book a Pro demo* link or GitHub star prompt. |
 | `CVE_DATA` | `true` (default): install the daily job that adds CVE data. See [CVE data](#cve-data). |
-| `DD_EMAIL_URL` | The mail server and its password, written by `./email.sh`. See [Email notifications](#email-notifications). |
+| `DD_EMAIL_URL` | Only on servers where an earlier version of `email.sh` wrote it: the mail server and its password. The page *SMTP Settings* comes first. See [Email notifications](#email-notifications). |
 | `DD_DATABASE_PASSWORD`, `DD_SECRET_KEY`, `DD_CREDENTIAL_AES_256_KEY` | Secrets. Don't change them after the first start: the database password is set once, and the AES key decrypts stored credentials. |
 
 Python settings that have no variable go into `extra_settings/` (see the README there).
@@ -329,6 +354,7 @@ Python settings that have no variable go into `extra_settings/` (see the README 
 
 - **Docker bypasses the host firewall.** Ports that Docker publishes are not blocked by `ufw` or firewalld rules. To limit who can reach DefectDojo, use the network's firewall, a cloud security group, rules in iptables' `DOCKER-USER` chain, or `DD_BIND_ADDRESS`.
 - **Rights of the `vulnagent` user.** It is an ordinary user without staff rights. It can see, add and change assets, engagements and findings in the organizations it belongs to, but not delete them, and it has no access to other organizations. If a machine with the key is lost, replace the key with `./setup.sh --new-agent-token`: the old key stops working at once. Then update the agents with the new one.
+- **The mail password** can be used, but not read, by administrators (superusers) of DefectDojo: only they can open *SMTP Settings*, and the page never shows the password. The certificate of the mail server is always checked. The change is logged with the user's name, without the password: `docker compose logs uwsgi | grep vulnagent_mail`.
 - **The admin password** printed by `setup.sh` is also in `.env`. Change it after the first login. The one in `.env` is only used on the very first start.
 - **Changing the registry.** `DD_IMAGE_REGISTRY=registry.defectdojo.com` pulls through DefectDojo's registry instead. It avoids Docker Hub's rate limits, but logs your pulls.
 
