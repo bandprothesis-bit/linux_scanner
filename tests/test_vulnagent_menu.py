@@ -36,6 +36,7 @@ MENU_ENDPOINTS = """  <div x-data="{ open: false }">
   </div>
 """
 TEMPLATES = """    <a href="{% url 'templates' %}" class="x">{% trans "Finding Templates" %}</a>\n"""
+ADD_ASSET = """    <a href="{% url 'new_product' %}" class="x">{{ labels.ASSET_CREATE_LABEL }}</a>\n"""
 MENU_REPORTS = """    <a href="{% url 'report_builder' %}" @click.prevent="open = !open"
        class="x"><span>{% trans "Reports" %}</span></a>
       <a href="{% url 'report_builder' %}" class="block z">{% trans "Report Builder" %}</a>
@@ -211,7 +212,7 @@ class MenuTest(unittest.TestCase):
 
     def test_adds_link_after_risk_accepted(self):
         with with_reports():
-            loaders, processors, log = load(TITLE + MENU_REPORTS + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + TEMPLATES + "after\n" + MENU_ENDPOINTS + MENU_METRICS + FOOTER.replace("%s", TEXT))
+            loaders, processors, log = load(TITLE + ADD_ASSET + MENU_REPORTS + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + TEMPLATES + "after\n" + MENU_ENDPOINTS + MENU_METRICS + FOOTER.replace("%s", TEXT))
         self.assertEqual(loaders[0][0], "django.template.loaders.locmem.Loader")
         self.assertEqual(re.sub(r".* as vulnagent_report .*\n", "", loaders[0][1]["base.html"]), TITLE_AFTER + MENU_REPORTS + "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
             """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + ENDPOINTS_LINK + FOOTER.replace("%s", ""))
@@ -249,6 +250,12 @@ class MenuTest(unittest.TestCase):
         self.assertIn(SYSTEM, page)
         self.assertIn(infrastructure + tab, page)
 
+    def test_hides_add_asset(self):
+        assets = """<a href="{% url 'product' %}">All</a>\n{% if request.user|can_add_product %}\n"""
+        groups = """{% endif %}\n<a href="{% url 'add_product_type' %}">{{ labels.ORG_CREATE_LABEL }}</a>\n"""
+        page = load(ACCEPTED + assets + ADD_ASSET + groups)[0][0][1]["base.html"]
+        self.assertTrue(page.endswith(assets + groups))
+
     def test_changes_the_name_and_icon_in_the_browser_tab(self):
         loaders, _, log = load(TITLE)
         self.assertEqual(loaders[0][1]["base.html"], TITLE_AFTER)
@@ -275,6 +282,7 @@ class MenuTest(unittest.TestCase):
         self.assertIn("no Endpoints menu found", log)
         self.assertIn("no Finding Templates found", log)
         self.assertIn("no Metrics menu found", log)
+        self.assertIn("no Add Asset found", log)
         self.assertIn("no text found", log)
 
     def test_removes_the_footer_text_without_a_known_menu(self):

@@ -1,10 +1,12 @@
-"""Seventeen changes to DefectDojo's pages, for which it has no setting:
+"""Eighteen changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - No "Finding Templates" in the Findings menu, and no Metrics menu. Their pages still open by their
   address, and each asset keeps its own Metrics tab.
 - No "Tool Type" and "Tool Configuration" in the Configuration menu: connections to other products,
   which the agents don't use and DefectDojo 3.6 removes. The pages still open by their address.
+- No "Add Asset" in the Assets menu: the agents make their own. All Assets still offers it, in the
+  menu of its wrench button.
 - Only "Active Engagements" in the Engagements menu. The pages of the other entries still open by
   their address.
 - "Vulnerable Endpoints" as a plain link in place of the Endpoints menu. The pages of its other
@@ -416,6 +418,7 @@ def _add(templates, reports=None, mail=None, actions=None):
     link = r"""\g<0>\1<a href="{% url 'open_findings' %}?tags=ai-agent"\2>AI-Agents</a>""" + "\n"
     templates_link = re.compile(r"""^[ \t]*<a href="\{% url 'templates' %\}"[^\n]*</a>[ \t]*\n""", re.M)
     tools = re.compile(r"""^[ \t]*<a href="\{% url 'tool_(?:config|type)' %\}"[^\n]*</a>[ \t]*\n""", re.M)
+    add_asset = re.compile(r"""^[ \t]*<a href="\{% url 'new_product' %\}"[^\n]*</a>[ \t]*\n""", re.M)
     # the links right after "Active Engagements", up to the end of that menu
     others = re.compile(
         r"""^([ \t]*<a href="\{% url 'active_engagements' %\}"[^\n]*</a>[ \t]*\n)"""
@@ -462,6 +465,9 @@ def _add(templates, reports=None, mail=None, actions=None):
         if not found:
             print("vulnagent_menu: no Metrics menu found in this DefectDojo", file=sys.stderr)
         page = tools.sub("", page)  # nothing in the log without them: DefectDojo 3.6 has none
+        page, found = add_asset.subn("", page, count=1)
+        if not found:
+            print("vulnagent_menu: no Add Asset found in this DefectDojo's menu", file=sys.stderr)
         if reports:
             page, found = builder.subn(lambda m: reports.menu(m[1], m[2]) + m[0], page, count=1)
             if not found:
