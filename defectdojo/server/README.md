@@ -5,7 +5,7 @@ A ready-to-run DefectDojo for the Linux and Windows agents: one folder, one comm
 - **Pinned version:** DefectDojo 3.5.200, with the PostgreSQL 18 and Valkey images that release uses. Upgrades happen when you change `DD_VERSION`.
 - **No default passwords:** `setup.sh` writes random secrets to `.env`. Compose refuses to start without them; DefectDojo's own file falls back to secrets that are public.
 - **HTTPS out of the box:** a certificate from a local CA that `setup.sh` creates, or your own certificate. Port 8080 redirects to 8443.
-- **API user for the agents:** `vulnagent`, which can upload into the organizations *Linux servers* and *Windows servers* and creates one asset per machine there. Its API key is printed at the end.
+- **API user for the agents:** `vulnagent`, which can upload into the groups (organizations) *Linux servers*, *Windows servers* and *Windows endpoints* and creates one asset per machine there. Its API key is printed at the end.
 - **CVE data on every finding:** a daily job marks which vulnerabilities attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft (see [CVE data](#cve-data)).
 - **Images from Docker Hub.** DefectDojo's file pulls through `registry.defectdojo.com`, which logs each pull with your IP address for DefectDojo's sales contact.
 - **Ready for production use:** health checks, restart after a reboot, log rotation, and `backup.sh` and `restore.sh`.
@@ -93,7 +93,7 @@ For many machines, distribute `defectdojo-ca.crt` with Group Policy (*Computer C
 
 The CA can sign certificates for any name, so keep `ca/ca.key` on the server only. It never leaves the `ca` folder and isn't mounted into any container.
 
-After its first upload, each machine appears under *Assets → All Assets*, in the organization *Linux servers* or *Windows servers*. Open a machine's *Engagements* tab to see its scan (`vulnagent`), hardening check (`hardening`) and AI agent scan (`ai-agents`) separately. To see the AI agent findings of all machines, open *Findings → AI-Agents*. For the others, bookmark a tag filter, for example `https://dojo.example.local:8443/finding/open?tags=hardening`.
+After its first upload, each machine appears under *Assets → All Assets*, in the group *Linux servers* or *Windows servers*, or in the one chosen when the agent was installed. *Windows endpoints* is there for PCs: enter it as the group in the MSI, or use `install.ps1 -ProductType "Windows endpoints"`. Open a machine's *Engagements* tab to see its scan (`vulnagent`), hardening check (`hardening`) and AI agent scan (`ai-agents`) separately. To see the AI agent findings of all machines, open *Findings → AI-Agents*. For the others, bookmark a tag filter, for example `https://dojo.example.local:8443/finding/open?tags=hardening`.
 
 DefectDojo 3 calls products *assets* and product types *organizations*. `setup.sh` makes its pages say *Groups* instead of *Organizations*: where this guide or `--organization` says organization, look for *Group* on the pages. The API and the agents' settings keep the old names (`product_type`, `product_name`, `-ProductType`).
 
