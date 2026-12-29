@@ -34,6 +34,7 @@ if [ "$yes" -ne 1 ]; then
 fi
 
 export DD_VERSION="$ver"
+rm -f .uncheck-settings   # the restored System Settings stay as they were
 docker compose down
 docker compose up -d postgres valkey
 until docker compose exec -T postgres pg_isready -U defectdojo -d defectdojo >/dev/null 2>&1; do sleep 2; done

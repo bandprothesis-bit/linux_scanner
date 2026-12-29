@@ -3,6 +3,7 @@
 .env.*
 ca/
 defectdojo-ca.crt
+.uncheck-settings
 certs/
 backups/
 
