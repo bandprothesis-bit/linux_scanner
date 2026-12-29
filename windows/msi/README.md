@@ -1,5 +1,7 @@
 # vulnagent.msi
 
+**Download: [vulnagent.msi](https://github.com/bandprothesis-bit/linux_scanner/releases/latest/download/vulnagent.msi)**, always the latest version. No GitHub account is needed.
+
 The [Windows agent](../README.md) as one installer package. It asks for three things: the **DefectDojo server**, the **group** and the **API key**. It installs the same scripts and nightly tasks as `install.ps1`, and appears in *Installed apps* with a normal uninstall.
 
 It needs 64-bit Windows 10 or 11, or Windows Server 2012 or later, with Windows PowerShell 5.1. On Server 2012 and 2012 R2, install WMF 5.1 first; the installer stops and says so if it is missing.
@@ -22,7 +24,7 @@ Double-click `vulnagent.msi`, or run `msiexec /i vulnagent.msi`, and fill in:
 openssl x509 -noout -fingerprint -sha256 -in /opt/defectdojo/defectdojo-ca.crt
 ```
 
-With **Yes** the computer trusts that authority from now on, and you don't have to copy a certificate file. The API key is sent only after that. The checkbox *Don't check the server's certificate* skips all of this. Anyone between the computer and the server can then read the API key, so use it only for a test.
+With **Yes** the computer trusts that authority from now on, and you don't have to copy a certificate file. The API key is sent only after that. The checkbox *Don't check the server's certificate* skips all of this. Anyone between the computer and the server can then read the API key, so use it only for a test. The agent then also refuses to install updates or to restart when DefectDojo asks for it.
 
 The first scan starts in the background when the installer finishes. The computer appears in DefectDojo after 5 to 15 minutes.
 
@@ -42,6 +44,7 @@ msiexec /i vulnagent.msi /qn SERVER=10.0.0.5 GROUP="Windows servers" APIKEY=<you
 | `SCANTIME=22:00` | Time of the daily run (03:30). |
 | `NOHARDENING=1` | No hardening check. It stays off in later updates; to get it back, uninstall and install again. |
 | `NOAISCAN=1` | No AI agent scan. |
+| `NOACTIONS=1` | Take no [actions from DefectDojo](../README.md#actions-from-defectdojo). It stays off in later updates. |
 | `NOFIRSTSCAN=1` | Don't scan right after installing, only at night. |
 | `PURGE=1` | When uninstalling: also delete the logs and reports. |
 
@@ -65,7 +68,7 @@ On Windows with the .NET SDK 8 or later:
 .\build.ps1
 ```
 
-The package is `out\vulnagent.msi`. Its version is `$VERSION` in `vulnagent-win.ps1`. GitHub also builds it for every pull request and change that touches these files: *Actions → Windows MSI → vulnagent-msi*.
+The package is `out\vulnagent.msi`. Its version is `$VERSION` in `vulnagent-win.ps1`. GitHub also builds it for every pull request and change that touches these files: *Actions → Windows MSI → vulnagent-msi*. After a merge into `defectdojo`, the package that passed the tests becomes the download above. Raise `$VERSION` with each change to the agent: a change without a new version replaces the file of the same release.
 
 **Signing.** Without a signature, Windows shows *Unknown publisher*, and SmartScreen, AppLocker or an antivirus may block the package. With a code signing certificate in the certificate store or on a token:
 

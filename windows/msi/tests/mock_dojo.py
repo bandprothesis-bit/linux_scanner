@@ -2,13 +2,15 @@
 
     python mock_dojo.py <folder> [port]
 
-Writes the CA to <folder>/defectdojo-ca.crt and every upload to <folder>/uploads.jsonl.
+Writes the CA to <folder>/defectdojo-ca.crt, every upload to <folder>/uploads.jsonl, and what the agent
+does with its actions to <folder>/actions.jsonl. The actions that wait are the lines of <folder>/waiting.txt.
 """
 import json
 import re
 import ssl
 import subprocess
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -16,6 +18,7 @@ KEY = "0123456789abcdef0123456789abcdef01234567"
 ADMIN_KEY = "fedcba9876543210fedcba9876543210fedcba98"
 GROUPS = ["Linux servers", "Windows servers", "Windows 11"]
 work = Path(sys.argv[1])
+lock, last = threading.Lock(), 0
 port = int(sys.argv[2]) if len(sys.argv) > 2 else 8443
 
 
@@ -62,10 +65,28 @@ class Dojo(BaseHTTPRequestHandler):
         else:
             self.reply(404, {"detail": "Not found."})
 
+    def action(self, step, sent):
+        global last
+        reply = {"ok": True}
+        with lock:
+            if step == "take":
+                waiting = work / "waiting.txt"
+                names = waiting.read_text().split() if waiting.exists() else []
+                reply = {"action": None}
+                if names:
+                    last += 1
+                    waiting.write_text("\n".join(names[1:]))
+                    reply = {"action": {"id": last, "name": names[0], "asked_by": "admin"}}
+            with open(work / "actions.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"step": step, **sent, "action": (reply.get("action") or {}).get("name")}) + "\n")
+        self.reply(200, reply)
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8", "replace")
         if not self.key_ok():
             return
+        if self.path.startswith("/api/v2/vulnagent/actions/"):
+            return self.action(self.path.split("/")[-2], json.loads(body))
         fields = dict(re.findall(r'name="([a-z_]+)"\r\n(?:[^\r\n]+\r\n)*\r\n([^\r\n]*)\r\n', body))
         with open(work / "uploads.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({k: fields.get(k) for k in ("product_type_name", "product_name", "engagement_name", "test_title")}) + "\n")

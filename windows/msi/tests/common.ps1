@@ -14,7 +14,7 @@ function Check([string]$What, [bool]$Ok) {
 }
 
 function Start-Mock {
-    Remove-Item "$Work\uploads.jsonl", "$Work\defectdojo-ca.crt" -ErrorAction SilentlyContinue
+    Remove-Item "$Work\uploads.jsonl", "$Work\defectdojo-ca.crt", "$Work\actions.jsonl", "$Work\waiting.txt" -ErrorAction SilentlyContinue
     $script:Mock = Start-Process python -ArgumentList "`"$PSScriptRoot\mock_dojo.py`"", "`"$Work`"" -PassThru -NoNewWindow -RedirectStandardOutput "$Work\mock.out" -RedirectStandardError "$Work\mock.err"
     foreach ($i in 1..60) { if ((Get-Content "$Work\mock.out" -ErrorAction SilentlyContinue) -match 'ready') { return }; Start-Sleep -Milliseconds 500 }
     throw "the mock server did not start: $(Get-Content "$Work\mock.err" -Raw)"
@@ -36,5 +36,23 @@ function Get-Entries {
 function Test-Trusted {
     $ca = New-Object Security.Cryptography.X509Certificates.X509Certificate2 "$Work\defectdojo-ca.crt"
     Test-Path "Cert:\LocalMachine\Root\$($ca.Thumbprint)"
+}
+# what the agent asked for (take) and reported (result)
+function Get-Actions([string]$Step) {
+    @(Get-Content "$Work\actions.jsonl" -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.step -eq $Step })
+}
+function Wait-For([int]$Seconds, [scriptblock]$Test) {
+    $end = (Get-Date).AddSeconds($Seconds)
+    while (-not (& $Test)) { if ((Get-Date) -gt $end) { return $false }; Start-Sleep -Seconds 2 }
+    $true
+}
+# let the agent ask now, and wait until it is done
+function Invoke-ActionTask([string[]]$Waiting) {
+    [void](Wait-For 120 { (Get-Task 'vulnagent-actions').State -ne 'Running' })
+    [IO.File]::WriteAllLines("$Work\waiting.txt", $Waiting)
+    $before = (Get-Actions 'take').Count
+    Start-ScheduledTask 'vulnagent-actions'
+    [void](Wait-For 60 { (Get-Actions 'take').Count -gt $before -or (Get-Task 'vulnagent-actions').State -ne 'Running' })
+    [void](Wait-For 600 { (Get-Task 'vulnagent-actions').State -ne 'Running' })
 }
 function Get-LogText { [IO.File]::ReadAllText($script:Log) }

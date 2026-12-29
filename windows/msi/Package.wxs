@@ -21,6 +21,7 @@
     <Property Id="SCANTIME" Secure="yes" />
     <Property Id="NOHARDENING" Secure="yes" />
     <Property Id="NOAISCAN" Secure="yes" />
+    <Property Id="NOACTIONS" Secure="yes" />
     <Property Id="NOFIRSTSCAN" Secure="yes" />
     <Property Id="PURGE" Secure="yes" />
     <!-- set by the dialog: the checkbox as 0 or 1, and the authority that the person agreed to trust -->

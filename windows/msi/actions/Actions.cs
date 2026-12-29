@@ -85,7 +85,7 @@ namespace Vulnagent.Setup
                     return ActionResult.Failure;
                 }
                 var data = new CustomActionData();
-                foreach (var name in new[] { "SERVER", "GROUP", "APIKEY", "SCANTIME", "NOHARDENING", "NOAISCAN", "VA_INSECURE", "VA_CA" })
+                foreach (var name in new[] { "SERVER", "GROUP", "APIKEY", "SCANTIME", "NOHARDENING", "NOAISCAN", "NOACTIONS", "VA_INSECURE", "VA_CA" })
                     if (session[name] != "") data[name] = session[name];
                 session["ApplySettings"] = data.ToString();
                 // undo everything after a failed first installation, but keep the settings of an earlier one
@@ -181,6 +181,7 @@ namespace Vulnagent.Setup
                 if (get("VA_INSECURE") != "") args.Add(get("VA_INSECURE") == "1" ? "-Insecure" : "-CheckCertificate");
                 if (get("NOHARDENING") == "1") args.Add("-NoHardening");
                 if (get("NOAISCAN") == "1") args.Add("-NoAiScan");
+                if (get("NOACTIONS") == "1") args.Add("-NoActions");
                 string error;
                 if (RunInstallScript(session, args, get("APIKEY"), out error) == 0) return ActionResult.Success;
                 using (var rec = new Record(1)) { rec.FormatString = "[1]"; rec[1] = "vulnagent could not be set up: " + error; session.Message(InstallMessage.Error, rec); }

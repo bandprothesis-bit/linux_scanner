@@ -18,21 +18,30 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: bac6abe04378ad50d9399f46be150c9fd462ee44  # the first MSI, version 1.1.0: the tests update it
+          path: old
       - name: Build
         shell: pwsh
         run: |
           windows/msi/build.ps1 -Output out
-          # the same package with a higher version, to test an update
+          # only for the tests: the same package with a higher version, and the first one that was given out
           windows/msi/build.ps1 -Output next -Version 99.0.0
-          Copy-Item next/vulnagent.msi out/next.msi
-          Copy-Item (Get-ChildItem windows/msi/actions/obj -Recurse -Filter VulnagentSetup.dll | Select-Object -First 1).FullName out/
+          old/windows/msi/build.ps1 -Output old-out
+          New-Item -ItemType Directory test-files/old | Out-Null
+          Copy-Item next/vulnagent.msi test-files/next.msi
+          Copy-Item old-out/vulnagent.msi, old/windows/*.ps1 test-files/old/
+          Copy-Item (Get-ChildItem windows/msi/actions/obj -Recurse -Filter VulnagentSetup.dll | Select-Object -First 1).FullName test-files/
       - uses: actions/upload-artifact@v7
         with:
           name: vulnagent-msi
-          path: |
-            out/vulnagent.msi
-            out/next.msi
-            out/VulnagentSetup.dll
+          path: out/vulnagent.msi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: only-for-the-tests
+          path: test-files/
 
   test:
     needs: build
@@ -42,18 +51,20 @@ jobs:
         os: [windows-2022, windows-2025]
         test: [silent, dialog]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v8
         with: { name: vulnagent-msi, path: windows/msi/actions/built }
+      - uses: actions/download-artifact@v8
+        with: { name: only-for-the-tests, path: windows/msi/actions/built }
       - name: Test
         shell: powershell
         run: |
           $m = (Resolve-Path windows\msi\actions\built).Path
           $a = @{ Msi = "$m\vulnagent.msi" }
-          if ('${{ matrix.test }}' -eq 'silent') { $a.NextMsi = "$m\next.msi" }
+          if ('${{ matrix.test }}' -eq 'silent') { $a.NextMsi = "$m\next.msi"; $a.Old = "$m\old" }
           & windows\msi\tests\${{ matrix.test }}.ps1 @a
       - uses: actions/upload-artifact@v7
         if: always()
@@ -61,5 +72,32 @@ jobs:
           name: ${{ matrix.test }}-${{ matrix.os }}
           path: |
             windows/msi/tests/work/*.log
-            windows/msi/tests/work/uploads.jsonl
+            windows/msi/tests/work/*.jsonl
             windows/msi/tests/work/screenshots/
+
+  # After a merge: the package that passed the tests, for download without a GitHub account from
+  # https://github.com/bandprothesis-bit/linux_scanner/releases/latest/download/vulnagent.msi
+  release:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: vulnagent-msi }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/windows/vulnagent-win.ps1" -o agent.ps1
+          version=$(sed -n "s/^\$VERSION = '\([0-9.]*\)'.*/\1/p" agent.ps1)
+          [ -n "$version" ]
+          tag="windows-agent-$version"
+          sha256sum vulnagent.msi > vulnagent.msi.sha256
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --latest \
+            --title "vulnagent for Windows $version" --notes "The Windows agent as an installer. How to install and update it: https://github.com/$GH_REPO/blob/defectdojo/windows/msi/README.md"
+          gh release upload "$tag" vulnagent.msi vulnagent.msi.sha256 --clobber

@@ -17,6 +17,9 @@
       * creates the "vulnagent-hardening" task at the same time: it checks the
         machine against the Microsoft security baseline and reports to
         DefectDojo, without changing anything (leave it out with -NoHardening),
+      * creates the "vulnagent-actions" task: every 5 minutes it asks DefectDojo
+        whether an administrator wants this machine to scan, install security
+        updates, restart or check its hardening (leave it out with -NoActions),
       * removes the "vulnagent-ai" task and script of earlier versions: the
         "vulnagent" task does the AI agent scan now,
       * runs the first scan, so the machine shows up in DefectDojo right away,
@@ -46,6 +49,7 @@ param(
     [switch]$NoRun,
     [switch]$NoHardening,
     [switch]$NoAiScan,
+    [switch]$NoActions,
     [switch]$Uninstall,
     [switch]$Purge,
     [switch]$FromMsi,
@@ -55,6 +59,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $TaskName = 'vulnagent'
 $HardenTask = 'vulnagent-hardening'
+$ActionTask = 'vulnagent-actions'
 $OldAiTask = 'vulnagent-ai'   # earlier versions: the "vulnagent" task does the AI agent scan now
 $BinDir = Join-Path $env:ProgramFiles 'vulnagent'
 $DataDir = Join-Path $env:ProgramData 'vulnagent'
@@ -73,7 +78,9 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 if ($Uninstall) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $HardenTask -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $ActionTask -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $OldAiTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $DataDir 'actions.json') -Force -ErrorAction SilentlyContinue
     Remove-Item $RegKey -Recurse -Force -ErrorAction SilentlyContinue
     if ($FromMsi) {
         # Windows Installer removes the scripts. "Uninstall" in Windows has no -Purge, so the API key goes in any case.
@@ -150,6 +157,7 @@ $cfg = [ordered]@{
     include_ai_agents    = $true
     install_updates      = 'none'
     reboot_after_updates = $false
+    remote_actions       = $true
 }
 if (Test-Path $Conf) {
     $old = Get-Content -Path $Conf -Raw | ConvertFrom-Json
@@ -162,6 +170,7 @@ if ($ProductType) { $cfg.product_type = $ProductType }
 if ($ProductName) { $cfg.product_name = $ProductName }
 if ($Insecure) { $cfg.verify_tls = $false } elseif ($CheckCertificate) { $cfg.verify_tls = $true }
 if ($NoAiScan) { $cfg.include_ai_agents = $false }
+if ($NoActions) { $cfg.remote_actions = $false }
 if ([string]::IsNullOrWhiteSpace($cfg.product_type) -or $cfg.product_type -match '[<>]') {
     Write-Warning "The DefectDojo organization (product_type) in $Conf is '$($cfg.product_type)'. Using 'Windows servers' instead; for another one, run this again with -ProductType."
     $cfg.product_type = 'Windows servers'
@@ -209,6 +218,25 @@ if ($NoHardening) {
     Register-ScheduledTask -TaskName $HardenTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
         -Description 'vulnagent: compare with the Microsoft security baseline, report to DefectDojo (changes nothing)' -Force | Out-Null
     Write-Host "scheduled task '$HardenTask' runs daily at $At (+ up to 45 min), audit only"
+}
+
+if (-not $cfg.remote_actions) {
+    Unregister-ScheduledTask -TaskName $ActionTask -Confirm:$false -ErrorAction SilentlyContinue
+} else {
+    # Every 5 minutes, not in the same second on every machine. Daily and repeated for a day: Windows Server 2012 can't
+    # repeat without an end. After a start of Windows it runs early, to report that a restart is done.
+    $from = (Get-Date).Date.AddSeconds((Get-Random -Maximum 300))
+    $often = New-ScheduledTaskTrigger -Daily -At $from
+    $often.Repetition = (New-ScheduledTaskTrigger -Once -At $from -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+    $atStart = New-ScheduledTaskTrigger -AtStartup
+    $atStart.Delay = 'PT1M'
+    $action = New-ScheduledTaskAction -Execute $PowerShellExe `
+        -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Agent`" -CheckActions"
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $ActionTask -Action $action -Trigger $often, $atStart -Principal $principal -Settings $settings `
+        -Description 'vulnagent: do what an administrator asks for in DefectDojo (scan, security updates, restart, hardening check)' -Force | Out-Null
+    Write-Host "scheduled task '$ActionTask' asks DefectDojo every 5 minutes what to do (scan, security updates, restart, hardening check)"
 }
 
 # 4. first scan (with the AI agent scan) and hardening check
