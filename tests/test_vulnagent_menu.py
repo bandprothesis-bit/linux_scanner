@@ -239,6 +239,16 @@ class MenuTest(unittest.TestCase):
         self.assertNotIn("Finding Templates", page)
         self.assertTrue(page.endswith("{% if x %}\n{% endif %}\n" + other + other + tab))
 
+    def test_hides_the_tool_entries_of_the_configuration_menu(self):
+        entry = """{%% if "x"|y:request %%}\n    <a href="{%% url '%s' %%}" class="x">{%% trans "%s" %%}</a>\n{%% endif %%}\n"""
+        infrastructure = entry % ("cicd_infrastructure", "CI/CD Infrastructure")
+        tab = """<a href="{% url 'all_tool_product' 1 %}">View Tools</a>\n"""
+        page = load(SYSTEM + entry % ("tool_config", "Tool Configuration") + entry % ("tool_type", "Tool Type") +
+                    infrastructure + tab + ACCEPTED)[0][0][1]["base.html"]
+        self.assertNotIn("'tool_", page)
+        self.assertIn(SYSTEM, page)
+        self.assertIn(infrastructure + tab, page)
+
     def test_changes_the_name_and_icon_in_the_browser_tab(self):
         loaders, _, log = load(TITLE)
         self.assertEqual(loaders[0][1]["base.html"], TITLE_AFTER)
