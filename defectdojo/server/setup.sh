@@ -4,6 +4,7 @@
 #   sudo ./setup.sh --host dojo.example.local     # HTTPS with a certificate from a local CA
 #   sudo ./setup.sh --host 10.0.0.5 --http        # plain HTTP on 8080 (closed lab networks only)
 #   sudo ./setup.sh --branding                    # apply branding/ (the logo) without anything else
+#   sudo ./setup.sh --uncheck-settings            # on an existing server: untick System Settings, see below
 #
 # It writes .env with random secrets (never overwritten), creates the certificate,
 # starts DefectDojo, waits until it answers, and creates the API user "vulnagent" for
@@ -33,6 +34,9 @@ Usage: sudo ./setup.sh [options]
   --no-agent-user    Don't create the "vulnagent" API user.
   --no-cve-data      Don't install the daily job that adds CVE data to the findings, now or
                      on later runs (it writes CVE_DATA=false to .env).
+  --uncheck-settings Untick the 30 options of System Settings that a new installation starts
+                     without (integrations, notifications, SLA, benchmarks, CVSS, ...; the list
+                     is in README.md). Without this, an existing server keeps its settings.
   --no-pull          Don't download the images (they were loaded with docker load).
   --branding         Only apply the logo from branding/ and the hidden menu links, then
                      restart the web container (see branding/README.md).
@@ -40,7 +44,7 @@ Usage: sudo ./setup.sh [options]
 EOF
 }
 
-HOST=""; HTTP=0; INSTALL_DOCKER=0; RENEW=0; TOKEN_ONLY=0; NEW_TOKEN=0; AGENT_USER=1; PULL=1; ORGS=""; BRANDING_ONLY=0; NO_CVE_DATA=0
+HOST=""; HTTP=0; INSTALL_DOCKER=0; RENEW=0; TOKEN_ONLY=0; NEW_TOKEN=0; AGENT_USER=1; PULL=1; ORGS=""; BRANDING_ONLY=0; NO_CVE_DATA=0; UNCHECK=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --host) HOST=${2:?--host needs a value}; shift 2 ;;
@@ -54,6 +58,7 @@ while [ $# -gt 0 ]; do
         --organization=*) ORGS="$ORGS${1#--organization=}"$'\n'; shift ;;
         --no-agent-user) AGENT_USER=0; shift ;;
         --no-cve-data) NO_CVE_DATA=1; shift ;;
+        --uncheck-settings) UNCHECK=1; shift ;;
         --no-pull) PULL=0; shift ;;
         --branding) BRANDING_ONLY=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -235,10 +240,55 @@ apply_branding() {
     echo "$after" > "$gen/applied"
 }
 
+# ---------------------------------------------------------------- system settings
+# A new installation starts with these boxes of Configuration > System Settings unchecked; half of
+# them are checked in DefectDojo's own default. It happens once: the file UNCHECK_MARK says that it
+# is still to be done, so it isn't lost when the first setup stops halfway, and what an
+# administrator ticks later stays.
+UNCHECK_MARK=.uncheck-settings
+uncheck_settings() {
+    docker compose exec -T uwsgi python manage.py shell 2>/dev/null <<'PY' | sed -n 's/^UNCHECKED=//p'
+from dojo.models import System_Settings
+
+NAMES = """
+    add_vulnerability_id_to_jira_label enable_github enable_slack_notifications enable_msteams_notifications
+    enable_mail_notifications enable_webhooks_notifications enforce_verified_status enforce_verified_status_jira
+    enforce_verified_status_product_grading enforce_verified_status_metrics false_positive_history
+    retroactive_false_positive_history
+    enable_product_tag_inheritance enable_benchmark enable_similar_findings engagement_auto_close enable_finding_sla
+    enable_notify_sla_active enable_notify_sla_active_verified enable_notify_sla_jira_only
+    enable_notify_sla_exponential_backoff allow_anonymous_survey_repsonse
+    enable_endpoint_metadata_import enable_user_profile_editable enable_product_tracking_files enable_finding_groups
+    enable_ui_table_based_searching enable_calendar enable_cvss3_display enable_cvss4_display
+""".split()
+
+def mail_server():
+    try:
+        from dojo.settings import vulnagent_mail
+        return vulnagent_mail.current()
+    except Exception:
+        return True  # can't tell: leave the emails as they are
+
+def run():
+    s = System_Settings.objects.get(no_cache=True)
+    names = [n for n in NAMES if hasattr(s, n)]  # a later version may drop one
+    kept = ""
+    if s.enable_mail_notifications and mail_server():
+        names.remove("enable_mail_notifications")
+        kept = " (Enable mail notifications stays on: a mail server is set up)"
+    for n in names:
+        setattr(s, n, False)
+    s.save()
+    print(f"UNCHECKED={len(names)} options{kept}")
+
+run()
+PY
+}
+
 # ---------------------------------------------------------------- menu
 # "AI-Agents" in the Findings menu, only "Active Engagements" in the Engagements menu, "Machines" on
 # the dashboard and no weekly activity there, "VulnAgent" in the browser tab, no text in the footer, and the date of the last scan as the status of the agents' engagements:
-# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, loaded by one line in local_settings.py. Your own settings in that file stay.
+# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py and the SMTP settings in vulnagent_mail.py, loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
     [ -f extra_settings/vulnagent_menu.py ] || { echo "   AI-Agents and Machines not added: extra_settings/vulnagent_menu.py is missing here"; return 0; }
@@ -257,6 +307,12 @@ PY
         echo "   Reports menu: Executive Report, Group Report, High-Risk Machines"
     else
         echo "   reports not added: extra_settings/vulnagent_reports.py is missing here"
+    fi
+    if [ -f extra_settings/vulnagent_mail.py ]; then
+        chmod 644 extra_settings/vulnagent_mail.py
+        echo "   Configuration menu: SMTP Settings"
+    else
+        echo "   SMTP settings not added: extra_settings/vulnagent_mail.py is missing here"
     fi
     echo "   Findings menu: AI-Agents; Engagements menu: Active Engagements only; dashboard: Machines, no weekly activity; browser tab: VulnAgent; footer: only the logo; engagements: date of the last scan; Findings Groups: report for each group"
 }
@@ -363,6 +419,7 @@ DD_CREDENTIAL_AES_256_KEY=$(rand 32)
 EOF
     umask 022
     chmod 600 .env
+    : > "$UNCHECK_MARK"
 else
     say "keeping the existing .env"
     [ -z "$HOST" ] || echo "   (--host is used only when .env is created; edit DD_HOSTNAME, DD_SITE_URL, DD_ALLOWED_HOSTS and DD_CSRF_TRUSTED_ORIGINS in .env to change it)"
@@ -384,6 +441,8 @@ if [ "$BRANDING_ONLY" -eq 1 ]; then
     fi
     exit 0
 fi
+
+[ "$UNCHECK" -eq 0 ] || : > "$UNCHECK_MARK"
 
 # ---------------------------------------------------------------- 3. certificate
 if [ "$DD_HTTPS" = true ]; then
@@ -466,6 +525,13 @@ if command -v curl >/dev/null; then
         sleep 5
     done
     case "${code:-}" in 200|302) echo "DefectDojo answers ($url: HTTP $code)" ;; *) echo "WARNING: $url answered '${code:-nothing}' after 5 minutes: docker compose logs uwsgi nginx" ;; esac
+fi
+
+if [ -f "$UNCHECK_MARK" ]; then
+    say "unchecking options in System Settings"
+    done_=$(uncheck_settings) || true
+    if [ -n "$done_" ]; then echo "   $done_"; rm -f "$UNCHECK_MARK"
+    else echo "WARNING: could not uncheck the options in System Settings: run ./setup.sh again"; fi
 fi
 
 # ---------------------------------------------------------------- 5. agent API user

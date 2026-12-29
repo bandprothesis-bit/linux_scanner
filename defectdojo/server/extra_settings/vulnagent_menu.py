@@ -1,4 +1,4 @@
-"""Fourteen changes to DefectDojo's pages, for which it has no setting:
+"""Fifteen changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - No "Finding Templates" in the Findings menu, and no Metrics menu. Their pages still open by their
@@ -25,6 +25,8 @@
   hand. The agents make none, so those pages would stay empty. Such sets still show, below ours.
 - "Executive Report", "Group Report" and "High-Risk Machines" in the Reports menu, above Report
   Builder. The reports themselves are in vulnagent_reports.py.
+- "SMTP Settings" in the Configuration menu, below System Settings, for administrators: the mail
+  server for the notifications. The page and the mail connection are in vulnagent_mail.py.
 
 They are made in memory each time DefectDojo starts, to the page templates of the version that
 is running, and Django finds them before DefectDojo's own. If a later version changes a page so
@@ -379,7 +381,21 @@ def _reports():
         return None
 
 
-def _add(templates, reports=None):
+def _mail(backend):
+    """vulnagent_mail.py, or None: without it, or if somebody chose another way to send email, the
+    Configuration menu stays as DefectDojo ships it."""
+    try:
+        from dojo.settings import vulnagent_mail  # noqa: PLC0415
+    except ImportError as e:
+        print(f"vulnagent_menu: no SMTP settings added: {e!r}", file=sys.stderr)
+        return None
+    if backend != vulnagent_mail.DEFAULT_BACKEND:
+        print(f"vulnagent_menu: no SMTP settings added: EMAIL_BACKEND is {backend}", file=sys.stderr)
+        return None
+    return vulnagent_mail
+
+
+def _add(templates, reports=None, mail=None):
     # the link is a copy of the one to "Risk Accepted Findings", so it looks the same
     beside = re.compile(
         r"""^([ \t]*)<a href="\{% url 'accepted_findings' %\}"([^>\n]*)>[^\n]*</a>[ \t]*\n""", re.M)
@@ -400,6 +416,7 @@ def _add(templates, reports=None):
     # Report Builder's entry in its menu; the link of the menu itself has "@click" and other text
     builder = re.compile(
         r"""^([ \t]*)<a href="\{% url 'report_builder' %\}"([^>\n@]*)>[^\n]*Report Builder[^\n]*</a>[ \t]*\n""", re.M)
+    system_settings = re.compile(r"""^([ \t]*)<a href="\{% url 'system_settings' %\}"([^>\n@]*)>[^\n]*</a>[ \t]*\n""", re.M)
     endpoints_link = (  # like DefectDojo's own link to Components, with room for the longer text
         r"""\1<a href="{% url 'vulnerable_endpoints' %}" class="flex items-center gap-3 px-4 py-2 transition-colors" style="padding-inline-end: 0">""" "\n"
         r"""\1    <i class="fa-solid fa-sitemap w-5 text-center flex-shrink-0"></i>""" "\n"
@@ -432,6 +449,11 @@ def _add(templates, reports=None):
             if not found:
                 print("vulnagent_menu: no place for the reports in this DefectDojo's Reports menu", file=sys.stderr)
             pages.update(reports.PAGES)
+        if mail:
+            page, found = system_settings.subn(lambda m: m[0] + mail.menu(m[1], m[2]), page, count=1)
+            if not found:
+                print("vulnagent_menu: no place for the SMTP settings in this DefectDojo's Configuration menu", file=sys.stderr)
+            pages.update(mail.PAGES)
         with_text = page
         page = footer.sub(lambda m: text.sub("", m[0]), page, count=1)
         if page == with_text:
@@ -456,10 +478,12 @@ def _add(templates, reports=None):
 
 
 if "TEMPLATES" in globals():
-    _report_pages = _reports()
-    _add(TEMPLATES, _report_pages)  # noqa: F821
-    if _report_pages:
-        EXTRA_URL_PATTERNS = [*globals().get("EXTRA_URL_PATTERNS", ()), *_report_pages.urls(globals().get("URL_PREFIX", ""))]
+    _report_pages, _mail_page = _reports(), _mail(globals().get("EMAIL_BACKEND"))
+    _add(TEMPLATES, _report_pages, _mail_page)  # noqa: F821
+    for _pages in filter(None, (_report_pages, _mail_page)):
+        EXTRA_URL_PATTERNS = [*globals().get("EXTRA_URL_PATTERNS", ()), *_pages.urls(globals().get("URL_PREFIX", ""))]
+    if _mail_page:
+        EMAIL_BACKEND = _mail_page.BACKEND
     if "INSTALLED_APPS" in globals():
         INSTALLED_APPS = ("dojo.settings.vulnagent_menu", *INSTALLED_APPS)  # noqa: F821
 else:
