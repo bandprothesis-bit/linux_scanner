@@ -1,5 +1,17 @@
 # secrets and data written by setup.sh and backup.sh
 .env
+.env.*
 ca/
+defectdojo-ca.crt
+.uncheck-settings
 certs/
 backups/
+
+# your own settings; setup.sh adds a line to it (see extra_settings/README.md)
+extra_settings/local_settings.py
+
+# your logo (see branding/README.md) and the file setup.sh writes for it
+branding/*
+!branding/README.md
+!branding/default/
+docker-compose.override.yml

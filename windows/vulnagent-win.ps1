@@ -19,6 +19,9 @@
       * checks classic Outlook (Microsoft 365 Apps, Office LTSC) for the
         latest Office security release, which fixes CVE-2026-124194 (exploited)
         and the critical Outlook bugs of November 2026, where Outlook is installed,
+      * checks IIS hosts for the December 2026 classic ASP.NET / .NET Framework
+        remote code execution bug NemesIIS (CVE-2026-142748, exploited) and the
+        related IIS updates (CVE-2026-105519, CVE-2026-145705),
       * lists applications that winget can upgrade (when winget is present),
       * lists the machine's certificates (Personal, Web Hosting and Remote
         Desktop stores) and flags expired and soon-expiring ones,
@@ -87,6 +90,11 @@
     search), without uploading.
 
 .EXAMPLE
+    vulnagent-win.ps1 -CheckKey
+    Only check whose DefectDojo key this machine uses. Exit code 2 and a
+    warning if it is an administrator's. install.ps1 does this too.
+
+.EXAMPLE
     vulnagent-win.ps1 -InstallUpdates security
     Install the missing security updates now, then scan and upload. Never
     restarts the machine: the log says when a restart is needed.
@@ -102,7 +110,8 @@ param(
     [string]$Html,
     [switch]$NoPatch,
     [ValidateSet('none', 'security', 'all')][string]$InstallUpdates,
-    [ValidateSet('scan', 'ai')][string]$Only
+    [ValidateSet('scan', 'ai')][string]$Only,
+    [switch]$CheckKey
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,6 +122,7 @@ $OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
 $DataDir = Join-Path $env:ProgramData 'vulnagent'
 if (-not $ConfigPath) { $ConfigPath = Join-Path $DataDir 'defectdojo.json' }
 $LogFile = Join-Path $DataDir 'vulnagent.log'
+$UploadRecord = Join-Path $DataDir 'uploads.json'
 
 $DefaultConfig = [ordered]@{
     url                          = ''                 # http://dojo.example.local:8080
@@ -129,6 +139,7 @@ $DefaultConfig = [ordered]@{
     include_non_security_updates = $false
     include_runtimes             = $true
     include_outlook              = $true              # check classic Outlook for missing Office security releases
+    include_iis                  = $true              # check IIS/ASP.NET for the December 2026 .NET Framework RCE (NemesIIS, CVE-2026-142748)
     include_winget               = $true
     eol_warning_days             = 90
     include_certificates         = $true
@@ -237,6 +248,31 @@ $OfficeChannelNames = @{
 # Outlook installed with Windows Installer (MSI): Office folder -> name, end of support
 $OutlookMsi = @{
     Office16 = @('Outlook 2016', '2025-10-14'); Office15 = @('Outlook 2013', '2023-04-11'); Office14 = @('Outlook 2010', '2020-10-13')
+}
+
+# Classic ASP.NET on the .NET Framework, reached through IIS: the December 2026
+# vulnerabilities, chiefly NemesIIS (CVE-2026-142748), an unauthenticated remote
+# code execution bug that is exploited in the wild and in CISA's KEV catalog. The
+# fix is the December 8, 2026 .NET Framework update plus a full server reboot; the
+# December 10 out-of-band IIS update fixes the related CVE-2026-105519. A .NET
+# Framework line is fixed when its System.Web build is at least the build below.
+# Sources: https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-142748
+#          https://www.tenable.com/blog/cve-2026-142748-nemesiis-faq-remote-code-execution-in-microsoft-iis-asp-net-framework
+$IisAdvisory = @{
+    name      = 'December 2026'
+    released  = '2026-12-08'
+    exploited = @('CVE-2026-142748', 'CVE-2026-105519')
+    critical  = @('CVE-2026-142748', 'CVE-2026-105519')
+    cves      = @('CVE-2026-142748', 'CVE-2026-105519', 'CVE-2026-145705')
+    # .NET Framework line -> the System.Web build that first carries the December fix
+    fixed = [ordered]@{
+        '4.8.1' = '4.8.9366.0'      # 4.8.10011.0 on Windows 11 26H2 (see fixed_4811_win26h2)
+        '4.8'   = '4.8.4813.0'
+        '4.7'   = '4.7.4152.0'      # 4.6.2, 4.7, 4.7.1 and 4.7.2
+        '2.0'   = '2.0.50727.9192'  # 2.0/3.5; the December build varies by Windows version
+    }
+    fixed_4811_win26h2 = '4.8.10011.0'
+    fixed_20_min       = '2.0.50727.8990'  # below this, the 2.0/3.5 line is certainly unpatched
 }
 
 # AI agent scan: finding kinds, and what is looked for
@@ -1116,6 +1152,118 @@ function ConvertTo-OutlookFinding($O) {
     }
 }
 
+# --------------------------------------------------------------------------
+# IIS / classic ASP.NET (NemesIIS, December 2026)
+# --------------------------------------------------------------------------
+
+function Test-IisInstalled {
+    if (Get-Service -Name 'W3SVC' -ErrorAction SilentlyContinue) { return $true }
+    if (Test-Path (Join-Path $env:windir 'system32\inetsrv\w3wp.exe')) { return $true }
+    $false
+}
+
+function Find-SystemWeb([string]$Version) {
+    @((Join-Path $env:windir "Microsoft.NET\Framework64\$Version\System.Web.dll"),
+      (Join-Path $env:windir "Microsoft.NET\Framework\$Version\System.Web.dll")) |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+
+# status: ok | vulnerable | verify | unknown. 'verify' is for the 2.0/3.5 line,
+# whose December build varies by Windows version (8990/9077/9192), so a build that
+# is recent but below the highest known fixed build cannot be called patched for sure.
+function New-DotNetStatus([string]$Name, [string]$Line, [string]$Dll, [string]$Fixed, [string]$FixedMin) {
+    $r = [ordered]@{ name = $Name; line = $Line; path = "$Dll"; fixed = $Fixed; build = ''; status = 'unknown' }
+    if ($Dll) {
+        try {
+            $raw = "$((Get-Item -LiteralPath $Dll).VersionInfo.FileVersion)"
+            $build = (@([regex]::Matches($raw, '\d+') | ForEach-Object { $_.Value }) | Select-Object -First 4) -join '.'
+            if ($build) {
+                $r.build = $build
+                if ((Compare-Version $build $Fixed) -ge 0) { $r.status = 'ok' }
+                elseif ($FixedMin -and (Compare-Version $build $FixedMin) -ge 0) { $r.status = 'verify' }
+                else { $r.status = 'vulnerable' }
+            }
+        } catch { }
+    }
+    [pscustomobject]$r
+}
+
+# Each installed .NET Framework that classic ASP.NET uses, with its state for the
+# December 2026 fix. The 4.x runtime is serviced in place (one v4.0.30319), so the
+# registry Release value names the line and System.Web.dll carries the patched build.
+function Get-DotNetFrameworkStatus([bool]$Win26H2) {
+    $a = $IisAdvisory
+    $out = @()
+    $full = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue
+    if ($full -and [int]$full.Install -eq 1) {
+        $rel = [int]$full.Release
+        $line = $null; $fixed = ''
+        if     ($rel -ge 533320) { $line = '4.8.1'; $fixed = if ($Win26H2) { $a.fixed_4811_win26h2 } else { $a.fixed['4.8.1'] } }
+        elseif ($rel -ge 528040) { $line = '4.8';   $fixed = $a.fixed['4.8'] }
+        elseif ($rel -ge 394802) { $line = '4.7';   $fixed = $a.fixed['4.7'] }   # 4.6.2, 4.7, 4.7.1, 4.7.2
+        if ($line) {
+            $out += (New-DotNetStatus '.NET Framework' $line (Find-SystemWeb 'v4.0.30319') $fixed '')
+        }
+    }
+    $ndp35 = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5' -ErrorAction SilentlyContinue
+    $sw2 = Find-SystemWeb 'v2.0.50727'
+    if ($sw2 -and $ndp35 -and [int]$ndp35.Install -eq 1) {
+        $out += (New-DotNetStatus '.NET Framework 3.5' '2.0' $sw2 $a.fixed['2.0'] $a.fixed_20_min)
+    }
+    $out
+}
+
+# $null when IIS is not installed; otherwise the .NET Framework lines and their state.
+function Get-IisAspNetStatus($HostInfo) {
+    if (-not (Test-IisInstalled)) { return $null }
+    $win26h2 = (-not $HostInfo.server -and "$($HostInfo.release)" -eq '26H2')
+    $frameworks = @(Get-DotNetFrameworkStatus $win26h2)
+    [pscustomobject]@{
+        iis = $true; advisory = $IisAdvisory.name; frameworks = $frameworks
+        vulnerable = @($frameworks | Where-Object { $_.status -eq 'vulnerable' -or $_.status -eq 'verify' })
+    }
+}
+
+function ConvertTo-IisFinding($S) {
+    $a = $IisAdvisory
+    $certain = @($S.frameworks | Where-Object { $_.status -eq 'vulnerable' })
+    $sev = if ($certain) { 'Critical' } else { 'High' }
+    $title = if ($certain) {
+        'IIS / ASP.NET is vulnerable to NemesIIS (CVE-2026-142748, exploited)'
+    } else {
+        'IIS / ASP.NET may be missing the December 2026 .NET Framework update (NemesIIS, CVE-2026-142748)'
+    }
+    $desc = @(
+        "**Vulnerability:** NemesIIS (CVE-2026-142748) - an unauthenticated remote code execution flaw in classic ASP.NET on the .NET Framework, reached through IIS with a single crafted HTTP request, including on default sites. CVSS 9.8, exploited in the wild, in CISA's Known Exploited Vulnerabilities catalog.",
+        '**IIS:** installed on this host.'
+    )
+    foreach ($f in $S.frameworks) {
+        $state = switch ($f.status) {
+            'vulnerable' { "VULNERABLE - fixed in $($f.fixed) or later" }
+            'verify'     { 'needs checking - the December build of this line is 2.0.50727.8990, .9077 or .9192 depending on the Windows version; confirm the December .NET 3.5 update is installed' }
+            'ok'         { "patched ($($f.build))" }
+            default      { 'could not read the System.Web build' }
+        }
+        $b = if ($f.build) { $f.build } else { 'unknown' }
+        $desc += "**$($f.name) ($($f.line) line):** build $b - $state"
+    }
+    $desc += '**Also install:** CVE-2026-105519 (improper path handling in IIS, remote code execution) - the out-of-band IIS update of December 10, 2026; and CVE-2026-145705 (IIS2Bleed, HTTP.sys), fixed by the December Windows updates.'
+    $desc += '**Machine keys:** if a server running classic ASP.NET may already have been reached, treat its ASP.NET machineKey values as exposed and rotate them; the update alone does not remove a planted web shell.'
+    $mit = 'Install the December 8, 2026 .NET Framework security update and the December 10 out-of-band IIS update (CVE-2026-105519), then restart the whole server. Microsoft states that restarting IIS or recycling the application pools is not enough - a full reboot is required to complete the fix. Patch internet-facing IIS servers first, then rotate ASP.NET machineKey values where compromise is possible.'
+    $first = @($S.frameworks | Where-Object { $_.status -eq 'vulnerable' -or $_.status -eq 'verify' })[0]
+    New-Finding @{
+        title = $title; severity = $sev; description = ($desc -join "`n"); mitigation = $mit
+        references = (@('https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-142748',
+                        'https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-105519',
+                        'https://www.cisa.gov/news-events/alerts/2026/12/10/critical-vulnerability-impacting-aspnet-and-net-framework-requires-immediate-patching',
+                        'https://www.cisa.gov/known-exploited-vulnerabilities-catalog') -join "`n")
+        component_name = 'Microsoft IIS / ASP.NET'; component_version = "$($first.build)"; file_path = "$($first.path)"
+        vuln_id_from_tool = 'CVE-2026-142748'; unique_id_from_tool = 'iis-nemesiis|' + $a.released
+        vulnerability_ids = $a.cves
+        tags = @('vulnagent', 'windows', 'iis', 'asp.net', 'dotnet', $(if ($certain) { 'exploited' } else { 'verify' }))
+    }
+}
+
 function ConvertTo-CertFinding($C, [int]$WarnDays) {
     # the title names the expiry band, so the finding is replaced (old one closed)
     # when the certificate moves to a more urgent band
@@ -1158,7 +1306,7 @@ function ConvertTo-CertFinding($C, [int]$WarnDays) {
 
 $SeverityOrder = [ordered]@{ Critical = 0; High = 1; Medium = 2; Low = 3; Info = 4 }
 $FindingKinds = [ordered]@{
-    outlook = 'Outlook'; 'windows-update' = 'Windows Update'; certificate = 'Certificate'; runtime = 'Runtime'
+    outlook = 'Outlook'; iis = 'IIS / ASP.NET'; 'windows-update' = 'Windows Update'; certificate = 'Certificate'; runtime = 'Runtime'
     application = 'Application'; eol = 'Windows support'; reboot = 'Restart'
 }
 
@@ -1400,6 +1548,42 @@ public static class VulnagentTrustAll {
     [VulnagentTrustAll]::Enable()
 }
 
+# Whose key does this machine use? Every machine holds it, so it must not be an administrator's.
+# 0 an ordinary user's, 2 an administrator's, 3 not known.
+function Test-ApiKey($Cfg) {
+    $tok = if ($Cfg.api_token) { $Cfg.api_token } else { $env:DD_API_TOKEN }
+    $req = @{
+        Uri = "$("$($Cfg.url)".TrimEnd('/'))/api/v2/user_profile/"
+        Headers = @{ Authorization = "Token $tok"; Accept = 'application/json' }
+        UseBasicParsing = $true; TimeoutSec = 30; UserAgent = "vulnagent-win/$VERSION"
+    }
+    if (-not $Cfg.verify_tls) {
+        if ($PSVersionTable.PSVersion.Major -ge 6) { $req.SkipCertificateCheck = $true } else { Enable-TrustAllCertificates }
+    }
+    try { $user = (Invoke-RestMethod @req).user } catch {
+        Write-Log "cannot check whose DefectDojo key this is: $($_.Exception.Message)"
+        return 3
+    }
+    if (-not $user) { Write-Log 'cannot check whose DefectDojo key this is: unexpected answer'; return 3 }
+    if (-not ($user.is_superuser -or $user.is_staff)) { return 0 }
+    Write-Log ("The DefectDojo key on this machine belongs to the administrator '$($user.username)'. Whoever gets hold of it can change or delete everything in DefectDojo. " +
+               "Print the agents' key on the DefectDojo server with: sudo ./setup.sh --agent-token   Then run install.ps1 again with that key, and replace the administrator's key.")
+    2
+}
+
+# The DefectDojo test that this machine uploaded into last time, per server, asset, engagement and
+# test title. It proves that an asset is this machine's own after somebody moved it to another
+# organization: the name alone doesn't, because another machine there can have the same one.
+function Get-UploadRecord {
+    $known = @{}
+    try {
+        if (Test-Path $UploadRecord) {
+            foreach ($p in (Get-Content -Path $UploadRecord -Raw | ConvertFrom-Json).PSObject.Properties) { $known[$p.Name] = $p.Value }
+        }
+    } catch { Write-Log "cannot read ${UploadRecord}: $($_.Exception.Message)" }
+    $known
+}
+
 # into the engagement and test given: the vulnerability scan and the AI agent scan each have their own
 function Send-ToDefectDojo($Cfg, $HostInfo, $Doc, [bool]$Incomplete, [string]$Engagement, [string]$TestTitle, [string]$FilePrefix) {
     $base = "$($Cfg.url)".TrimEnd('/')
@@ -1428,30 +1612,48 @@ function Send-ToDefectDojo($Cfg, $HostInfo, $Doc, [bool]$Incomplete, [string]$En
         version                     = $VERSION
     }
     $json = ConvertTo-Json -InputObject $Doc -Depth 8 -Compress
-    $mp = New-Multipart $fields "$FilePrefix-$($HostInfo.host).json" ([Text.Encoding]::UTF8.GetBytes($json))
+    $known = Get-UploadRecord
+    $key = $base, $product, $fields.engagement_name, $fields.test_title -join '|'
+    $moved = $false
     $req = @{
-        Uri = "$base/api/v2/reimport-scan/"; Method = 'Post'; Body = $mp.body; ContentType = $mp.type
+        Uri = "$base/api/v2/reimport-scan/"; Method = 'Post'
         Headers = @{ Authorization = "Token $tok"; Accept = 'application/json' }
         UseBasicParsing = $true; TimeoutSec = [int]$Cfg.timeout; UserAgent = "vulnagent-win/$VERSION"
     }
     if (-not $Cfg.verify_tls) {
         if ($PSVersionTable.PSVersion.Major -ge 6) { $req.SkipCertificateCheck = $true } else { Enable-TrustAllCertificates }
     }
-    try {
-        $r = Invoke-WebRequest @req
-    } catch {
-        $resp = $_.Exception.Response
-        if ($resp) {
+    while ($true) {
+        $mp = New-Multipart $fields "$FilePrefix-$($HostInfo.host).json" ([Text.Encoding]::UTF8.GetBytes($json))
+        $req.Body = $mp.body; $req.ContentType = $mp.type
+        try {
+            $r = Invoke-WebRequest @req
+            break
+        } catch {
+            $resp = $_.Exception.Response
+            if (-not $resp) { throw "cannot reach DefectDojo at ${base}: $($_.Exception.Message)" }
             $code = [int]$resp.StatusCode
             $detail = $_.ErrorDetails.Message
             if (-not $detail -and $resp -is [Net.HttpWebResponse]) {
                 try { $detail = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } catch { }
             }
-            $hint = @{ 401 = ' (wrong API token?)'; 403 = ' (the token user may not import into this product type)'
-                       400 = ' (check that the user may create products)' }[$code]
-            throw "DefectDojo returned HTTP $code$hint`n$(Get-Clip "$detail" 2000)"
+            $conflict = $code -eq 400 -and "$detail" -match 'conflict with the supplied product type'
+            if ($conflict -and -not $moved -and $known[$key]) {
+                # moved to another organization: name the test of the last upload instead of the organization
+                $moved = $true
+                $fields.Remove('product_type_name')
+                $fields['test'] = $known[$key]
+                continue
+            }
+            $hint = @{ 401 = ' (wrong API token?)'; 403 = ' (the token user may not upload into this organization: run ./setup.sh --organization on the DefectDojo server)' }[$code]
+            if ($moved -and $code -eq 403) {
+                $hint = " (asset '$product' was moved to another organization, where the token user may not upload: run ./setup.sh --organization with the name of that organization on the DefectDojo server)"
+            } elseif ($conflict -or ($moved -and $code -eq 400)) {
+                $hint = " (asset '$product' is not in the organization '$($Cfg.product_type)'. If this machine was moved, set product_type in defectdojo.json to its new organization. If it is another machine with the same name, set another product_name)"
+            }
+            # on one line, so that a search for ERROR in the log shows the reason too
+            throw "DefectDojo returned HTTP $code${hint}: $(Get-Clip ("$detail" -replace '\s+', ' ').Trim() 2000)"
         }
-        throw "cannot reach DefectDojo at ${base}: $($_.Exception.Message)"
     }
     $content = $r.Content
     if ($content -is [byte[]]) { $content = [Text.Encoding]::UTF8.GetString($content) }
@@ -1464,6 +1666,11 @@ function Send-ToDefectDojo($Cfg, $HostInfo, $Doc, [bool]$Incomplete, [string]$En
         }
     }
     $testId = if ($res -and $res.test_id) { $res.test_id } elseif ($res) { $res.test } else { '?' }
+    if ($moved) { Write-Log "asset '$product' is no longer in the organization '$($Cfg.product_type)': uploaded to it in its new organization" }
+    if ("$testId" -match '^\d+$' -and "$($known[$key])" -ne "$testId") {
+        $known[$key] = $testId
+        try { Write-JsonFile $UploadRecord $known } catch { Write-Log "cannot write ${UploadRecord}: $($_.Exception.Message)" }
+    }
     Write-Log ("uploaded to DefectDojo product '{0}' (test {1}){2}" -f $product, $testId,
                $(if ($stats) { ': ' + ($stats -join ', ') } else { '' }))
 }
@@ -2617,6 +2824,23 @@ function Invoke-VulnScan($cfg, $hi) {
             } catch { $errs.Add('Outlook: ' + $_.Exception.Message) }
         }
 
+        $iis = $null
+        if ($cfg.include_iis) {
+            try {
+                $iis = Get-IisAspNetStatus $hi
+                if ($null -eq $iis) {
+                    Write-Log '  IIS: not installed'
+                } else {
+                    if ($iis.vulnerable) { $findings.Add((ConvertTo-IisFinding $iis)) }
+                    foreach ($f in $iis.frameworks) {
+                        if ($f.status -eq 'unknown') { $errs.Add("IIS/ASP.NET: cannot read the System.Web build for the $($f.line) line") }
+                        Write-Log "  IIS/ASP.NET $($f.name) ($($f.line)): $($f.status)$(if ($f.build) { " build $($f.build)" })"
+                    }
+                    if (-not $iis.frameworks) { Write-Log '  IIS installed, no affected .NET Framework runtime found' }
+                }
+            } catch { $errs.Add('IIS/ASP.NET: ' + $_.Exception.Message) }
+        }
+
         $apps = @()
         if ($cfg.include_winget -and $winget) {
             try {
@@ -2653,7 +2877,7 @@ function Invoke-VulnScan($cfg, $hi) {
             agent = "vulnagent-win $VERSION"; generated = $today.ToString('s'); host = $hi.host; system = $hi
             errors = $errs.ToArray(); patch = $patch; reboot_pending = $reboot; os_support = $osStatus
             missing_updates = @($updates | Select-Object -Property * -ExcludeProperty com)
-            runtimes = $runtimes; outlook = $outlook; outdated_apps = $apps; certificates = $certs; software = $software
+            runtimes = $runtimes; outlook = $outlook; iis = $iis; outdated_apps = $apps; certificates = $certs; software = $software
             summary = [ordered]@{ findings = $findings.Count; updates_missing = $updates.Count; security_updates_missing = $secCount
                                   certificates = $certs.Count; certificates_expired = @($certs | Where-Object { $_.status -eq 'expired' }).Count
                                   certificates_expiring = @($certs | Where-Object { $_.status -eq 'expiring' }).Count
@@ -2824,6 +3048,7 @@ function Invoke-Main {
         if ($Url) { $cfg.url = $Url }
         if ($Token) { $cfg.api_token = $Token }
         if ($Insecure) { $cfg.verify_tls = $false }
+        if ($CheckKey) { return Test-ApiKey $cfg }
         $hi = Get-HostInfo
     } catch {
         Write-Log "ERROR $($_.Exception.Message)"

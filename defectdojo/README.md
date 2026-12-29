@@ -29,6 +29,8 @@ Reporting is one-way. Patching is still controlled by each machine's `/etc/vulna
 
 Customers with **Microsoft Defender for Endpoint** can feed the same DefectDojo without installing anything on their devices. See [DEFENDER.md](DEFENDER.md).
 
+**Which findings to patch first:** a daily job on the DefectDojo server, which the server's `setup.sh` installs, marks the vulnerabilities that attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft. For a missing Windows update it also finds out which CVEs that update fixes. See [server/enrich/README.md](server/enrich/README.md).
+
 ## 1. DefectDojo server (one VM)
 
 [server/](server/README.md) has a ready-to-run DefectDojo: pinned version, random secrets, HTTPS with its own CA, backups, and an API user for the agents. Copy the `server` folder to a Linux VM (Ubuntu Server 24.04 LTS or Debian 13; 4 vCPU, 8 GB RAM, 50 GB disk), then:
@@ -37,7 +39,7 @@ Customers with **Microsoft Defender for Endpoint** can feed the same DefectDojo 
 cd /opt/defectdojo && sudo ./setup.sh --install-docker --host <dns-name-or-ip>
 ```
 
-After 5 to 10 minutes it prints the address (`https://<host>:8443`), the admin password, the API key for the agents (user `vulnagent`, global role Maintainer) and the CA certificate the agents must trust. Details, backups and upgrades: [server/README.md](server/README.md).
+After 5 to 10 minutes it prints the address (`https://<host>:8443`), the admin password, the API key for the agents (user `vulnagent`, which can only upload into *Linux servers*, *Windows servers* and *Windows endpoints*) and the CA certificate the agents must trust. Details, backups and upgrades: [server/README.md](server/README.md).
 
 **Firewall:** the machines need to reach the VM on TCP 8443.
 
@@ -97,7 +99,7 @@ Make `my-defectdojo.json` from `defectdojo.example.json`, with your URL and toke
 | Key | Default | Meaning |
 |---|---|---|
 | `url`, `api_token` | – | DefectDojo base URL and API v2 key. The token can also come from env `DD_API_TOKEN`. |
-| `product_type` | `Linux servers` | The organization the machines are grouped in (product type in the API). Created if missing. Use one per site or department, for example. |
+| `product_type` | `Linux servers` | The organization the machines are grouped in (product type in the API). Use one per site or department, for example. For any other name, first run `sudo ./setup.sh --organization "<name>"` on the DefectDojo server. |
 | `product_name` | `{host}` | The asset's name. `{host}` is the FQDN and `{short}` the short hostname. |
 | `close_old_findings` | `true` | Close findings no longer reported. Skipped automatically when the scan had errors, so an OSV timeout does not close everything. |
 | `include_os_managed_libraries` | `true` | Libraries installed by OS packages, tagged `os-managed`. They may be false positives because of distro backports. Set to `false` to leave them out. |
@@ -111,6 +113,7 @@ Make `my-defectdojo.json` from `defectdojo.example.json`, with your URL and toke
 ## Useful DefectDojo views
 
 - **Dashboard:** open findings by severity across all machines.
+- **Findings → Open findings, tag `priority-1`:** what to patch first (set by the [CVE data job](server/enrich/README.md)).
 - **Findings → Open findings:** filter by tag (`os`, `library`, `maven`, `os-managed`, `certificate`), severity or asset. Tag `certificate` with severity High or Medium lists every certificate that needs renewing, across all Linux and Windows machines.
 - **Assets → All Assets → (machine) → Findings:** everything open on one machine. The **Metrics** tab shows the trend.
 - **Configuration → SLA Configuration:** fix deadlines per severity, with breach alerts. The default one applies to every asset; choose another in an asset's settings.
