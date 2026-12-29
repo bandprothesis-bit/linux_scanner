@@ -78,16 +78,21 @@ def _query(sql, values=None):
 def _prepare(product_id=None):
     """Inside a transaction. Makes the tables the first time, lets only one request at a time work on
     a machine, and closes what took too long."""
-    if not _query("SELECT to_regclass('vulnagent_agents') IS NOT NULL AS made")[0]["made"]:
+    # not to_regclass: within a transaction that keeps saying no after another request has made them
+    made = "SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'vulnagent_agents') AS made"
+    if not _query(made)[0]["made"]:
         _query("SELECT pg_advisory_xact_lock(hashtext('vulnagent_actions'), 0)")  # two requests can't both make them
-        _query(SCHEMA)
+        if not _query(made)[0]["made"]:  # the other request may have: again would lock against requests that use them
+            _query(SCHEMA)
     if product_id is not None:
         _query("SELECT pg_advisory_xact_lock(hashtext('vulnagent_actions'), %s)", [product_id])
+    # only this machine's, so that requests of different machines don't wait for each other
+    where, values = ("AND product_id = %s ", [product_id]) if product_id is not None else ("", [])
     for name, (_, _, hours) in ACTIONS.items():
-        _query("UPDATE vulnagent_actions SET state = 'expired', finished_at = now() "
-               "WHERE state = 'waiting' AND action = %s AND asked_at < now() - make_interval(hours => %s)", [name, hours])
-    _query("UPDATE vulnagent_actions SET state = 'lost', finished_at = now() "
-           "WHERE state = 'running' AND taken_at < now() - make_interval(hours => %s)", [LOST_HOURS])
+        _query("UPDATE vulnagent_actions SET state = 'expired', finished_at = now() WHERE state = 'waiting' "
+               f"{where}AND action = %s AND asked_at < now() - make_interval(hours => %s)", [*values, name, hours])
+    _query("UPDATE vulnagent_actions SET state = 'lost', finished_at = now() WHERE state = 'running' "
+           f"{where}AND taken_at < now() - make_interval(hours => %s)", [*values, LOST_HOURS])
 
 
 def agent_of(product_id):
