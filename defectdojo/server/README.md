@@ -1,4 +1,4 @@
-# DefectDojo server for vulnagent (Docker)
+# DefectDojo server for Veltrix (Docker)
 
 A ready-to-run DefectDojo for the Linux and Windows agents: one folder, one command. It is DefectDojo's own Docker Compose setup, prepared for production:
 
@@ -9,7 +9,7 @@ A ready-to-run DefectDojo for the Linux and Windows agents: one folder, one comm
 - **CVE data on every finding:** a daily job marks which vulnerabilities attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft (see [CVE data](#cve-data)).
 - **Images from Docker Hub.** DefectDojo's file pulls through `registry.defectdojo.com`, which logs each pull with your IP address for DefectDojo's sales contact.
 - **Ready for production use:** health checks, restart after a reboot, log rotation, and `backup.sh` and `restore.sh`.
-- **VulnAgent logo, no Pro promotions:** the VulnAgent logo replaces DefectDojo's. To show your own, put it in `branding/`. The sidebar links *Support* and *Upgrade to Pro*, the Pro banner and the GitHub star prompt are hidden (see [Your logo and menu](#your-logo-and-menu)).
+- **Veltrix logo, no Pro promotions:** the Veltrix logo replaces DefectDojo's. To show your own, put it in `branding/`. The sidebar links *Support* and *Upgrade to Pro*, the Pro banner and the GitHub star prompt are hidden (see [Your logo and menu](#your-logo-and-menu)).
 
 ## What you need
 
@@ -180,7 +180,7 @@ On a server where an earlier version of `email.sh` set up the emails, they keep 
 
 Administrators (superusers) see the tab **Actions** on the page of each machine: *Scan now*, *Install security updates*, *Restart* and *Run hardening check*. The [Windows agent](../../windows/README.md#actions-from-defectdojo) from version 1.2.0 on asks every 5 minutes whether something waits for it, does it, and reports the result. Nothing connects to the machines, and only these four actions exist.
 
-- The page says when the agent last asked. For a machine with an older agent, or with Linux, it says that and the buttons are off. Install the new `vulnagent.msi` over the old agent: it keeps the server, group and key.
+- The page says when the agent last asked. For a machine with an older agent, or with Linux, it says that and the buttons are off. Install the new `veltrix.msi` over the old agent: it keeps the server, group and key.
 - The **log** below the buttons says who asked for what and when, when the agent started and finished it, and the result. *Actions on all machines* at the bottom shows it for every machine, also for deleted ones. It is in the database, so also in the backups. DefectDojo's own log has it as well: `docker compose logs uwsgi | grep vulnagent_actions`.
 - An action that waits can be cancelled. A restart expires after 1 hour, the others after 24 hours, so a computer that was off doesn't restart by surprise.
 
@@ -241,7 +241,7 @@ A new installation starts with these options of *Configuration → System Settin
 - **SLA:** finding SLAs and the four SLA notification options. No deadlines are shown or calculated.
 - **Other:** anonymous survey responses, users editing their own profile, table-based filtering and sorting, CVSS3 and CVSS4 display.
 
-The VulnAgent pages (*Vulnerable Endpoints*, *Findings Groups*, the reports) work the same without them. What you tick later stays: `setup.sh` unchecks them only once, on the first installation. An update leaves the settings of an existing server alone. To uncheck them there too:
+The Veltrix pages (*Vulnerable Endpoints*, *Findings Groups*, the reports) work the same without them. What you tick later stays: `setup.sh` unchecks them only once, on the first installation. An update leaves the settings of an existing server alone. To uncheck them there too:
 
 ```bash
 sudo ./setup.sh --uncheck-settings
@@ -253,7 +253,7 @@ sudo ./setup.sh --uncheck-settings
 
 DefectDojo has no setting for its logo, and its sidebar always shows *Support* and *Upgrade to Pro*. `setup.sh` changes both by mounting files over the ones in the web container, with a `docker-compose.override.yml` that it writes itself.
 
-Without files of your own it shows the VulnAgent logo from `branding/default/`. To use yours:
+Without files of your own it shows the Veltrix logo from `branding/default/`. To use yours:
 
 1. Put your logo in `branding/` as `logo.svg` or `logo.png` (the wide logo, shown 20 pixels high in the header and on the login page). Optionally add `symbol.svg`/`.png` (the square logo in the footer) and `favicon.svg`/`.png` (the browser tab). A PNG is wrapped into an SVG automatically. To take the logo from an older DefectDojo server where it was set up by hand:
 
@@ -296,7 +296,7 @@ The reports count like *Vulnerable Endpoints*: hardening findings, accepted risk
 
 *Configuration → SMTP Settings* is described under [Email notifications](#email-notifications).
 
-*Findings → AI-Agents* is added by `setup.sh` as well: it lists the open findings with the tag `ai-agent`. So is *Machines* on the dashboard: the number of assets that the signed-in user may see. The dashboard no longer has the panel *Weekly activity, displayed by day, of findings you reported*. The browser tab says *VulnAgent* instead of *DefectDojo*, on the login page too. `setup.sh` also removes the text at the bottom of every page (version, documentation link, license and copyright lines) and leaves the logo there; the version is `DD_VERSION` in `.env`, and DefectDojo's license is in [its repository](https://github.com/DefectDojo/django-DefectDojo/blob/master/LICENSE.md). The *Engagements* menu keeps only *Active Engagements*; the other pages still open by their address, for example `/engagement/all`, `/test_type` or `/dev_env`. *Finding Templates* and the whole *Metrics* menu are hidden in the same way: their pages still open at `/template` and `/metrics?date=5&view=dashboard`, and each asset keeps its own *Metrics* tab. So are *Tool Type* and *Tool Configuration* in the *Configuration* menu (`/tool_type`, `/tool_config`): they connect DefectDojo to other products such as SonarQube, the agents don't use them, and DefectDojo 3.6 removes them. And so is *Add Asset* in the *Assets* menu, because the agents make their own assets; to add one by hand, use the wrench button on *All Assets*. To undo all of these, put a `#` before the `_include(...)` line in `extra_settings/local_settings.py`, then run `sudo ./setup.sh`. They are applied again to each DefectDojo version at start, so an upgrade needs nothing extra.
+*Findings → AI-Agents* is added by `setup.sh` as well: it lists the open findings with the tag `ai-agent`. So is *Machines* on the dashboard: the number of assets that the signed-in user may see. The dashboard no longer has the panel *Weekly activity, displayed by day, of findings you reported*. The browser tab says *Veltrix* instead of *DefectDojo*, on the login page too. `setup.sh` also removes the text at the bottom of every page (version, documentation link, license and copyright lines) and leaves the logo there; the version is `DD_VERSION` in `.env`, and DefectDojo's license is in [its repository](https://github.com/DefectDojo/django-DefectDojo/blob/master/LICENSE.md). The *Engagements* menu keeps only *Active Engagements*; the other pages still open by their address, for example `/engagement/all`, `/test_type` or `/dev_env`. *Finding Templates* and the whole *Metrics* menu are hidden in the same way: their pages still open at `/template` and `/metrics?date=5&view=dashboard`, and each asset keeps its own *Metrics* tab. So are *Tool Type* and *Tool Configuration* in the *Configuration* menu (`/tool_type`, `/tool_config`): they connect DefectDojo to other products such as SonarQube, the agents don't use them, and DefectDojo 3.6 removes them. And so is *Add Asset* in the *Assets* menu, because the agents make their own assets; to add one by hand, use the wrench button on *All Assets*. To undo all of these, put a `#` before the `_include(...)` line in `extra_settings/local_settings.py`, then run `sudo ./setup.sh`. They are applied again to each DefectDojo version at start, so an upgrade needs nothing extra.
 
 The links are only hidden: the support page still opens if someone types its address. Your own files stay out of git (see `.gitignore`), and `backup.sh` saves them. If a `docker-compose.override.yml` of your own already exists, `setup.sh` leaves it alone and prints the lines to add to it. Details: [branding/README.md](branding/README.md).
 
@@ -352,7 +352,7 @@ Install Docker on that server from your own package mirror first; `--install-doc
 | `DD_PORT`, `DD_TLS_PORT` | Published ports, 8080 and 8443. The redirect from 8080 always points to 8443. |
 | `DD_ADMIN_*` | The admin account, created on the first start only. |
 | `BRANDING_HIDE_SUPPORT` | `true` (default): hide the sidebar links *Support* and *Upgrade to Pro*. See [Your logo and menu](#your-logo-and-menu). |
-| `BRANDING_VULNAGENT` | `true` (default): show the VulnAgent logo where `branding/` has no file of yours. `false`: DefectDojo's own. |
+| `BRANDING_VULNAGENT` | `true` (default): show the Veltrix logo where `branding/` has no file of yours. `false`: DefectDojo's own. The setting keeps its old name, because `.env` files have it. |
 | `DD_OS_MESSAGE_ENABLED`, `DD_GITHUB_STAR_PROMPT_ENABLED` | `False` (default here; DefectDojo's own default is `True`): no Pro banner, *Book a Pro demo* link or GitHub star prompt. |
 | `CVE_DATA` | `true` (default): install the daily job that adds CVE data. See [CVE data](#cve-data). |
 | `DD_EMAIL_URL` | Only on servers where an earlier version of `email.sh` wrote it: the mail server and its password. The page *SMTP Settings* comes first. See [Email notifications](#email-notifications). |

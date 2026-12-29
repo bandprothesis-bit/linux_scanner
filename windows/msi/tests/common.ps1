@@ -1,4 +1,4 @@
-# Shared by the tests. They install, change and remove vulnagent for real: run them only on a throwaway machine.
+# Shared by the tests. They install, change and remove the agent for real: run them only on a throwaway machine.
 $ErrorActionPreference = 'Stop'
 $Key = '0123456789abcdef0123456789abcdef01234567'
 $AdminKey = 'fedcba9876543210fedcba9876543210fedcba98'
@@ -30,8 +30,8 @@ function Invoke-Msi([string]$Name, [string]$Arguments) {
 function Get-Config { Get-Content $Conf -Raw | ConvertFrom-Json }
 function Get-Task([string]$Name = 'vulnagent') { Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue }
 function Get-Entries {
-    @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { $_.GetValue('DisplayName') -eq 'vulnagent' } |
-        ForEach-Object { [pscustomobject]@{ DisplayVersion = $_.GetValue('DisplayVersion') } })
+    @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { $_.GetValue('DisplayName') -in 'Veltrix', 'vulnagent' } |
+        ForEach-Object { [pscustomobject]@{ DisplayName = $_.GetValue('DisplayName'); DisplayVersion = $_.GetValue('DisplayVersion') } })
 }
 function Test-Trusted {
     $ca = New-Object Security.Cryptography.X509Certificates.X509Certificate2 "$Work\defectdojo-ca.crt"

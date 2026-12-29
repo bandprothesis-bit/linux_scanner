@@ -161,7 +161,7 @@ namespace Vulnagent.Setup
                 if (root != null) Untrusted = new X509Certificate2(root.RawData);
                 else
                     Problem = "The server's certificate is not trusted on this computer, is expired, or its certificate authority is unknown.\n\n"
-                            + "Give the certificate of its authority to the installer:\nmsiexec /i vulnagent.msi CACERT=C:\\path\\ca.crt";
+                            + "Give the certificate of its authority to the installer:\nmsiexec /i veltrix.msi CACERT=C:\\path\\ca.crt";
                 return false;
             }
 

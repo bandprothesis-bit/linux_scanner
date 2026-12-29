@@ -275,6 +275,44 @@ $out = @{ new = $new.host; old = ($null -eq (Read-NewReport 'scan' (Get-Date).Ad
         self.assertEqual(out, {"new": "pc", "old": True})
 
 
+class Names(unittest.TestCase):
+    """The application is called Veltrix now. What installed agents depend on keeps the old name."""
+
+    def read(self, *path):
+        with open(os.path.join(ROOT, *path), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_installers_that_were_given_out_accept_the_new_scripts(self):
+        # they download the scripts and look for these words, or refuse them
+        for folder, name, words in (
+                ("windows", "vulnagent-win.ps1", "vulnagent for Windows"),
+                ("windows", "vulnagent-harden.ps1", "vulnagent hardening for Windows"),
+                ("windows-local", "vulnagent-local-scan.ps1", "vulnagent-local scan for Windows"),
+                ("windows-local", "vulnagent-local-harden.ps1", "vulnagent-local hardening for Windows"),
+                ("windows-local", "vulnagent-local-monitor.ps1", "vulnagent-local unified monitor for Windows")):
+            self.assertIn(words, self.read(folder, name))
+            installer = "install.ps1" if folder == "windows" else "install-local.ps1"
+            self.assertIn("'%s'" % words, self.read(folder, installer))
+
+    def test_an_update_finds_what_is_installed(self):
+        package = self.read("windows", "msi", "Package.wxs")
+        self.assertIn('UpgradeCode="7D1A9E0B-5C0F-4E55-9C2B-6F2C1B7A4E31"', package)
+        self.assertIn('<Directory Id="INSTALLDIR" Name="vulnagent">', package)
+        self.assertEqual(package.count(r'Key="SOFTWARE\vulnagent"'), 3)
+        installer = self.read("windows", "install.ps1")
+        for line in ("$TaskName = 'vulnagent'", "$HardenTask = 'vulnagent-hardening'", "$ActionTask = 'vulnagent-actions'",
+                     "$DataDir = Join-Path $env:ProgramData 'vulnagent'", r"$RegKey = 'HKLM:\SOFTWARE\vulnagent'"):
+            self.assertIn(line, installer)
+
+    def test_findings_stay_in_the_same_engagement(self):
+        # another name would make a second engagement, and leave the old findings open in the first
+        agent = self.read("windows", "vulnagent-win.ps1")
+        self.assertRegex(agent, r"engagement_name +\= 'vulnagent'")
+        self.assertRegex(agent, r"test_title +\= 'vulnagent'")
+        self.assertIn("name = 'vulnagent'; type = $SCAN_TYPE", agent)
+        self.assertIn('"engagement_name": "vulnagent"', self.read("defectdojo", "vulnagent-dojo.py"))
+
+
 class Installer(PwshCase):
     def test_placeholders_are_refused(self):
         """The part of install.ps1 between the TLS line and step 1."""

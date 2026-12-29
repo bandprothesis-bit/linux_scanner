@@ -37,7 +37,8 @@ class ServerTest(unittest.TestCase):
     def test_the_agent_knows_the_same_actions(self):
         known = re.search(r"switch -CaseSensitive \(\$r\.name\) \{(.*?)default", AGENT, re.S)[1]
         self.assertEqual(sorted(re.findall(r"^\s*'(\w+)'\s+\{", known, re.M)), sorted(actions.ACTIONS))
-        self.assertIn(f"$VERSION = '{actions.FIRST_VERSION}'", AGENT)
+        version = re.search(r"(?m)^\$VERSION = '([\d.]+)'", AGENT)[1]
+        self.assertGreaterEqual([int(n) for n in version.split(".")], [int(n) for n in actions.FIRST_VERSION.split(".")])
 
     def test_the_tab_is_for_administrators(self):
         self.assertRegex(actions.tab(""), r"^\{% if request\.user\.is_superuser %\}")

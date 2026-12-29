@@ -1,5 +1,5 @@
 [Unit]
-Description=vulnagent - vulnerability scan and auto-patching
+Description=Veltrix - vulnerability scan and auto-patching
 Documentation=file:///usr/local/share/doc/vulnagent/README.md
 Wants=network-online.target
 After=network-online.target

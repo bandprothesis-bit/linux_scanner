@@ -21,7 +21,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     fi
     rm -f "$BIN" "$CRON"
     rm -rf "$DOC_DIR"
-    echo "vulnagent removed. Config ($CONF_DIR) and reports (/var/lib/vulnagent) were kept."
+    echo "Veltrix removed. Config ($CONF_DIR) and reports (/var/lib/vulnagent) were kept."
     exit 0
 fi
 

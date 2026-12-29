@@ -16,7 +16,7 @@ function Wait-Button([string]$Button, [string]$Text = '', [int]$Seconds = 60) {
     foreach ($i in 1..($Seconds * 4)) {
         foreach ($w in $AE::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
             try {
-                if ($w.Current.Name -notmatch '^vulnagent') { continue }
+                if ($w.Current.Name -notmatch '^Veltrix') { continue }
                 $b = Find-All $w $AE::NameProperty $Button | Where-Object { $_.Current.IsEnabled } | Select-Object -First 1
                 $all = ($w.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join "`n"
                 $seen = "$($w.Current.Name): $all"
