@@ -54,7 +54,7 @@ Settings are in `/etc/enrich-dojo/enrich.json`. `setup.sh` sets the address, the
 
 ### Another organization
 
-The job works in *Linux servers*, *Windows servers* and every organization that you add with `./setup.sh --organization "Site B servers"`.
+The job works in *Linux servers*, *Windows servers*, *Windows endpoints* and every organization that you add with `./setup.sh --organization "Site B servers"`.
 
 ### A DefectDojo that was not set up with setup.sh
 
@@ -68,7 +68,7 @@ u, new = Dojo_User.objects.get_or_create(username="vulnagent-enrich", defaults={
 if new:
     u.set_unusable_password()
     u.save()
-for name in ["Windows servers", "Linux servers"]:
+for name in ["Windows servers", "Windows endpoints", "Linux servers"]:
     Product_Type.objects.get_or_create(name=name)[0].authorized_users.add(u)
 print("token:", Token.objects.get_or_create(user=u)[0].key)
 PY

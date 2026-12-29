@@ -29,8 +29,8 @@ Usage: sudo ./setup.sh [options]
   --agent-token      Only print the API key of the "vulnagent" user again.
   --new-agent-token  Replace that key with a new one (the old key stops working).
   --organization NAME  Let the agents upload into this organization too, and create it if
-                     missing. Changes nothing else; repeat it for several. "Linux servers"
-                     and "Windows servers" are always set up.
+                     missing. Changes nothing else; repeat it for several. "Linux servers",
+                     "Windows servers" and "Windows endpoints" are always set up.
   --no-agent-user    Don't create the "vulnagent" API user.
   --no-cve-data      Don't install the daily job that adds CVE data to the findings, now or
                      on later runs (it writes CVE_DATA=false to .env).
@@ -91,7 +91,7 @@ if created:
     u.save()
 # earlier versions of this script gave it the global role Maintainer: more than it needs
 Global_Role.objects.filter(user=u, role__name="Maintainer").delete()
-names = ["Linux servers", "Windows servers"] + [n.strip() for n in os.environ["VULNAGENT_ORGS"].splitlines()]
+names = ["Linux servers", "Windows servers", "Windows endpoints"] + [n.strip() for n in os.environ["VULNAGENT_ORGS"].splitlines()]
 for name in filter(None, names):
     org, _ = Product_Type.objects.get_or_create(name=name)
     org.authorized_users.add(u)
@@ -116,7 +116,7 @@ u, created = Dojo_User.objects.get_or_create(username="vulnagent-enrich", defaul
 if created:
     u.set_unusable_password()
     u.save()
-for name in ["Linux servers", "Windows servers"]:
+for name in ["Linux servers", "Windows servers", "Windows endpoints"]:
     Product_Type.objects.get_or_create(name=name)[0].authorized_users.add(u)
 for org in Product_Type.objects.filter(authorized_users__username="vulnagent"):
     org.authorized_users.add(u)
@@ -348,7 +348,7 @@ command -v openssl >/dev/null || die "openssl is needed"
 if [ -n "$ORGS" ]; then
     tok=$(agent_token) || true
     [ -n "$tok" ] || die "could not set up the organizations: is DefectDojo running (docker compose ps)?"
-    printf 'The agents can upload into:\n  Linux servers\n  Windows servers\n'
+    printf 'The agents can upload into:\n  Linux servers\n  Windows servers\n  Windows endpoints\n'
     printf '%s' "$ORGS" | sed 's/^/  /'
     exit 0
 fi
