@@ -310,7 +310,7 @@ PY
 # ---------------------------------------------------------------- menu
 # "AI-Agents" in the Findings menu, only "Active Engagements" in the Engagements menu, "Machines" on
 # the dashboard and no weekly activity there, "Veltrix" in the browser tab, no text in the footer, and the date of the last scan as the status of the agents' engagements:
-# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, the SMTP settings in vulnagent_mail.py and the actions on machines in vulnagent_actions.py, loaded by one line in local_settings.py. Your own settings in that file stay.
+# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, the SMTP settings in vulnagent_mail.py, the actions on machines in vulnagent_actions.py and Ask Veltrix in vulnagent_ask.py and vulnagent_lookups.py, loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
     [ -f extra_settings/vulnagent_menu.py ] || { echo "   AI-Agents and Machines not added: extra_settings/vulnagent_menu.py is missing here"; return 0; }
@@ -341,6 +341,12 @@ PY
         echo "   Tab Actions on each machine's page (administrators only)"
     else
         echo "   actions on machines not added: extra_settings/vulnagent_actions.py is missing here"
+    fi
+    if [ -f extra_settings/vulnagent_ask.py ] && [ -f extra_settings/vulnagent_lookups.py ]; then
+        chmod 644 extra_settings/vulnagent_ask.py extra_settings/vulnagent_lookups.py
+        echo "   Menu: Ask Veltrix (off until you enter an AI service: ./ask.sh or Configuration > Ask Veltrix)"
+    else
+        echo "   Ask Veltrix not added: extra_settings/vulnagent_ask.py or vulnagent_lookups.py is missing here"
     fi
     echo "   Findings menu: AI-Agents; Engagements menu: Active Engagements only; dashboard: Machines, no weekly activity; browser tab: Veltrix; footer: only the logo; engagements: date of the last scan; Findings Groups: report for each group"
 }

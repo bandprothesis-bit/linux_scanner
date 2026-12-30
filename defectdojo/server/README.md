@@ -118,6 +118,7 @@ Run these in the folder, as root.
 | Let the agents upload into another organization | `./setup.sh --organization "Site B servers"` (created if missing) |
 | Replace the agents' API key | `./setup.sh --new-agent-token` (the old one stops working) |
 | New server certificate (it lasts 825 days) | `./setup.sh --renew-cert` |
+| Set up Ask Veltrix | *Configuration → Ask Veltrix* in DefectDojo, or `./ask.sh` (see [Ask Veltrix](#ask-veltrix)) |
 | Set up emails, or send a test email | *Configuration → SMTP Settings* in DefectDojo, or `./email.sh`, `./email.sh --test` (see [Email notifications](#email-notifications)) |
 | Apply a new logo from `branding/` | `./setup.sh --branding` |
 
@@ -176,6 +177,40 @@ DefectDojo can't limit the emails to one severity. To choose other events, open 
 
 On a server where an earlier version of `email.sh` set up the emails, they keep working after an update: the mail server is then still in `.env` (`DD_EMAIL_URL`), and the page shows it. What you save on the page replaces it. Running `./email.sh` or `./email.sh --off` also takes the old password out of `.env`.
 
+## Ask Veltrix
+
+*Ask Veltrix* in the menu answers questions like "What should we fix first this week, and why?" or "Which machines have a vulnerable OpenSSL?", in any language. An AI model reads the data in this DefectDojo for it. It is **off** until you give it an AI service: the address and the key come from the gateway in [`ask-gateway/`](../ask-gateway/README.md), which one Azure subscription runs for many DefectDojo servers.
+
+As an administrator (superuser), enter both under *Configuration → Ask Veltrix*, or on the command line:
+
+```bash
+sudo ./ask.sh
+```
+
+For many servers, without questions:
+
+```bash
+sudo ./ask.sh --url https://ADDRESS/default/models/anthropic/v1/messages --key-file customer-a.key
+```
+
+- **What leaves this server:** the question, and what is looked up to answer it: machine names, software and versions, vulnerabilities and settings. Without a question, nothing is sent. The model may run outside the EU.
+- **It can only read.** The model can ask this server for six fixed lookups (`extra_settings/vulnagent_lookups.py`). It can't change a finding, start a scan or an update, run a command, or open an address. For that, administrators use the tab *Actions* of a machine.
+- **Who can ask:** administrators only, until you tick *Every user may ask*. Each person gets answers only about the machines that they may see in DefectDojo.
+- **Texts in findings can't give it orders that matter.** They come from the scanned machines, so somebody could hide instructions for the model in one. The worst that can do is make an answer wrong. Links and images of the model are not shown.
+- **Answers can be wrong.** Above each answer you see what was looked up, and the machines and findings in it are links. Open them before you act.
+- **Limits:** 50 questions for each person and 300 in total each day; change them on the settings page. The gateway adds a budget for each month.
+- **Log:** *All questions and answers* on the settings page shows who asked what, the lookups, the answer and the tokens, for a year. A conversation can be continued for 30 days.
+
+| To | Do this |
+|---|---|
+| Test it | `./ask.sh --test`, or *Test and save* on the page |
+| See if it is on, and how much it is used | `./ask.sh --status` |
+| Use a proxy | `./ask.sh ... --proxy http://proxy.example.com:3128`, or on the page |
+| Switch it off and forget the key | `./ask.sh --off`, or *Turn off and forget the key* on the page |
+| See why it doesn't answer | the message on the page, then `docker compose logs --tail 200 uwsgi` |
+
+The key is stored encrypted in the database, and is never shown again. If you change the address or the proxy, enter the key again: so nobody can have the stored one sent to a server of their own.
+
 ## Actions on machines
 
 Administrators (superusers) see the tab **Actions** on the page of each machine: *Scan now*, *Install security updates*, *Restart*, *Run hardening check*, *Apply safe hardening* and *Undo safe hardening*. The [Windows agent](../../windows/README.md#actions-from-defectdojo) from version 1.2.0 on asks every 5 minutes whether something waits for it, does it, and reports the result. Nothing connects to the machines, and only these six actions exist. The last two need version 1.4.0 of the agent.
@@ -194,7 +229,7 @@ sudo ./backup.sh
 ```
 
 This writes `backups/<date>-<time>/` while DefectDojo keeps running:
-- `database.dump`: the PostgreSQL database, with the encrypted mail password and the log of the actions.
+- `database.dump`: the PostgreSQL database, with the encrypted mail password, the encrypted key and the questions of Ask Veltrix, and the log of the actions.
 - `media.tar.gz`: uploaded files.
 - `config.tar.gz`: `.env` with the secrets, the certificates, the CA and your logo (`branding/`).
 - `VERSION`: the DefectDojo version.
@@ -295,7 +330,7 @@ The *Status* of the agents' engagements shows the date of the last scan, for exa
 
 The reports count like *Vulnerable Endpoints*: hardening findings, accepted risks and false positives are left out, and Critical and High per machine are the same numbers. Unlike that page, a machine also counts as high-risk when its only urgent vulnerability is a Medium or Low one that is known to be exploited. The end of each report says how it counts and how many findings it leaves out. The risk of a machine is the severity of its worst open vulnerability, and Critical if one of them is known to be exploited; that comes from the daily CVE job, and the report says so when the job has not run. Machines that were not scanned in the last 7 days are named at the top. Each user gets a report on their own machines only, so sign in with an account that sees all of a customer's machines, and only those, before you make a report for that customer. A saved PDF holds no links to this server. The numbers for these limits are at the top of `extra_settings/vulnagent_reports.py`.
 
-*Configuration → SMTP Settings* is described under [Email notifications](#email-notifications).
+*Configuration → SMTP Settings* is described under [Email notifications](#email-notifications), *Ask Veltrix* in the menu and in *Configuration* under [Ask Veltrix](#ask-veltrix).
 
 *Findings → AI-Agents* is added by `setup.sh` as well: it lists the open findings with the tag `ai-agent`. So is *Machines* on the dashboard: the number of assets that the signed-in user may see. The dashboard no longer has the panel *Weekly activity, displayed by day, of findings you reported*. The browser tab says *Veltrix* instead of *DefectDojo*, on the login page too. `setup.sh` also removes the text at the bottom of every page (version, documentation link, license and copyright lines) and leaves the logo there; the version is `DD_VERSION` in `.env`, and DefectDojo's license is in [its repository](https://github.com/DefectDojo/django-DefectDojo/blob/master/LICENSE.md). The *Engagements* menu keeps only *Active Engagements*; the other pages still open by their address, for example `/engagement/all`, `/test_type` or `/dev_env`. *Finding Templates* and the whole *Metrics* menu are hidden in the same way: their pages still open at `/template` and `/metrics?date=5&view=dashboard`, and each asset keeps its own *Metrics* tab. So are *Tool Type* and *Tool Configuration* in the *Configuration* menu (`/tool_type`, `/tool_config`): they connect DefectDojo to other products such as SonarQube, the agents don't use them, and DefectDojo 3.6 removes them. And so is *Add Asset* in the *Assets* menu, because the agents make their own assets; to add one by hand, use the wrench button on *All Assets*. To undo all of these, put a `#` before the `_include(...)` line in `extra_settings/local_settings.py`, then run `sudo ./setup.sh`. They are applied again to each DefectDojo version at start, so an upgrade needs nothing extra.
 
@@ -366,6 +401,7 @@ Python settings that have no variable go into `extra_settings/` (see the README 
 - **Docker bypasses the host firewall.** Ports that Docker publishes are not blocked by `ufw` or firewalld rules. To limit who can reach DefectDojo, use the network's firewall, a cloud security group, rules in iptables' `DOCKER-USER` chain, or `DD_BIND_ADDRESS`.
 - **Rights of the `vulnagent` user.** It is an ordinary user without staff rights. It can see, add and change assets, engagements and findings in the organizations it belongs to, but not delete them, and it has no access to other organizations. If a machine with the key is lost, replace the key with `./setup.sh --new-agent-token`: the old key stops working at once. Then update the agents with the new one.
 - **The mail password** can be used, but not read, by administrators (superusers) of DefectDojo: only they can open *SMTP Settings*, and the page never shows the password. The certificate of the mail server is always checked. The change is logged with the user's name, without the password: `docker compose logs uwsgi | grep vulnagent_mail`.
+- **The key of the AI service** is kept like the mail password: administrators can use or replace it, but not read it. What Ask Veltrix can do and what it sends is under [Ask Veltrix](#ask-veltrix).
 - **The admin password** printed by `setup.sh` is also in `.env`. Change it after the first login. The one in `.env` is only used on the very first start.
 - **Changing the registry.** `DD_IMAGE_REGISTRY=registry.defectdojo.com` pulls through DefectDojo's registry instead. It avoids Docker Hub's rate limits, but logs your pulls.
 

@@ -31,6 +31,8 @@ Customers with **Microsoft Defender for Endpoint** can feed the same DefectDojo 
 
 **Which findings to patch first:** a daily job on the DefectDojo server, which the server's `setup.sh` installs, marks the vulnerabilities that attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft. For a missing Windows update it also finds out which CVEs that update fixes. See [server/enrich/README.md](server/enrich/README.md).
 
+**Questions in plain words:** *Ask Veltrix* in the menu answers administrators from this data, with a Claude model in your Azure. It is off until you set it up: [server/README.md](server/README.md#ask-veltrix) for one server, [ask-gateway/](ask-gateway/README.md) for the AI service of all of them.
+
 ## 1. DefectDojo server (one VM)
 
 [server/](server/README.md) has a ready-to-run DefectDojo: pinned version, random secrets, HTTPS with its own CA, backups, and an API user for the agents. Copy the `server` folder to a Linux VM (Ubuntu Server 24.04 LTS or Debian 13; 4 vCPU, 8 GB RAM, 50 GB disk), then:

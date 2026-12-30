@@ -1,4 +1,4 @@
-"""Eighteen changes to DefectDojo's pages, for which it has no setting:
+"""Nineteen changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - No "Finding Templates" in the Findings menu, and no Metrics menu. Their pages still open by their
@@ -33,6 +33,10 @@
   server for the notifications. The page and the mail connection are in vulnagent_mail.py.
 - "Actions" among the tabs of each machine, for administrators: ask its agent to scan, update,
   restart or check the hardening. The page and what the agents ask for are in vulnagent_actions.py.
+- "Ask Veltrix" in the main menu, below Dashboard: questions to an AI model about the machines and
+  their vulnerabilities, for administrators and, if they allow it, for everybody. Its settings are
+  in the Configuration menu. The pages are in vulnagent_ask.py, what the model can look up in
+  vulnagent_lookups.py.
 
 They are made in memory each time DefectDojo starts, to the page templates of the version that
 is running, and Django finds them before DefectDojo's own. If a later version changes a page so
@@ -434,7 +438,17 @@ def _actions():
         return None
 
 
-def _add(templates, reports=None, mail=None, actions=None):
+def _ask():
+    """vulnagent_ask.py, or None: without it there is no Ask Veltrix."""
+    try:
+        from dojo.settings import vulnagent_ask, vulnagent_lookups  # noqa: F401, PLC0415
+        return vulnagent_ask
+    except ImportError as e:
+        print(f"vulnagent_menu: no Ask Veltrix added: {e!r}", file=sys.stderr)
+        return None
+
+
+def _add(templates, reports=None, mail=None, actions=None, ask=None):
     # the link is a copy of the one to "Risk Accepted Findings", so it looks the same
     beside = re.compile(
         r"""^([ \t]*)<a href="\{% url 'accepted_findings' %\}"([^>\n]*)>[^\n]*</a>[ \t]*\n""", re.M)
@@ -458,6 +472,9 @@ def _add(templates, reports=None, mail=None, actions=None):
     builder = re.compile(
         r"""^([ \t]*)<a href="\{% url 'report_builder' %\}"([^>\n@]*)>[^\n]*Report Builder[^\n]*</a>[ \t]*\n""", re.M)
     system_settings = re.compile(r"""^([ \t]*)<a href="\{% url 'system_settings' %\}"([^>\n@]*)>[^\n]*</a>[ \t]*\n""", re.M)
+    # the whole link to the dashboard in the main menu
+    dashboard = re.compile(
+        r"""^([ \t]*)<a href="\{% url 'dashboard' %\}" class="flex [^>\n]*>[ \t]*\n(?:(?!^\1</a>).*\n)*?^\1</a>[ \t]*\n""", re.M)
     # the tab after Overview on the pages of an asset
     components = re.compile(r"""^([ \t]*)<li role="presentation"\{% if product_tab\.tab == 'components' %\}""", re.M)
     endpoints_link = (  # like DefectDojo's own link to Components, with room for the longer text
@@ -506,6 +523,14 @@ def _add(templates, reports=None, mail=None, actions=None):
             if not found:
                 print("vulnagent_menu: no place for the tab Actions in this DefectDojo's asset pages", file=sys.stderr)
             pages.update(actions.PAGES)
+        if ask:
+            page, found = dashboard.subn(lambda m: m[0] + ask.entry(m[1]), page, count=1)
+            if not found:
+                print("vulnagent_menu: no place for Ask Veltrix in this DefectDojo's menu", file=sys.stderr)
+            page, found = system_settings.subn(lambda m: m[0] + ask.menu(m[1], m[2]), page, count=1)
+            if not found:
+                print("vulnagent_menu: no place for Ask Veltrix in this DefectDojo's Configuration menu", file=sys.stderr)
+            pages.update(ask.PAGES)
         with_text = page
         page = footer.sub(lambda m: text.sub("", m[0]), page, count=1)
         if page == with_text:
@@ -524,6 +549,8 @@ def _add(templates, reports=None, mail=None, actions=None):
         options["context_processors"].append("dojo.settings.vulnagent_menu.machines")
         options["context_processors"].append("dojo.settings.vulnagent_menu.critical_machines")
         options["context_processors"].append("dojo.settings.vulnagent_menu.group_findings")
+        if ask:
+            options["context_processors"].append("dojo.settings.vulnagent_ask.context")
         options.setdefault("builtins", []).append("dojo.settings.vulnagent_menu")  # for the filter
         loaders.insert(0, ("django.template.loaders.locmem.Loader", pages))
     except (OSError, LookupError, TypeError, AttributeError) as e:
@@ -531,9 +558,9 @@ def _add(templates, reports=None, mail=None, actions=None):
 
 
 if "TEMPLATES" in globals():
-    _report_pages, _mail_page, _action_pages = _reports(), _mail(globals().get("EMAIL_BACKEND")), _actions()
-    _add(TEMPLATES, _report_pages, _mail_page, _action_pages)  # noqa: F821
-    for _pages in filter(None, (_report_pages, _mail_page, _action_pages)):
+    _report_pages, _mail_page, _action_pages, _ask_pages = _reports(), _mail(globals().get("EMAIL_BACKEND")), _actions(), _ask()
+    _add(TEMPLATES, _report_pages, _mail_page, _action_pages, _ask_pages)  # noqa: F821
+    for _pages in filter(None, (_report_pages, _mail_page, _action_pages, _ask_pages)):
         EXTRA_URL_PATTERNS = [*globals().get("EXTRA_URL_PATTERNS", ()), *_pages.urls(globals().get("URL_PREFIX", ""))]
     if _mail_page:
         EMAIL_BACKEND = _mail_page.BACKEND
