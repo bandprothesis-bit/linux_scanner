@@ -1,0 +1,3 @@
+# customers, budgets and keys are not for the repository
+/gateway.env
+/keys/
