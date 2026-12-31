@@ -10,6 +10,9 @@
 #   * no Pro promotions; your own logo from branding/ (setup.sh writes
 #     docker-compose.override.yml for it)
 #
+# DefectDojo's file is Copyright (c) 2015-2023 DefectDojo, Inc., BSD 3-Clause license:
+# https://github.com/DefectDojo/django-DefectDojo/blob/master/LICENSE.md
+#
 # Run ./setup.sh the first time. Afterwards: docker compose up -d / down / logs.
 ---
 name: defectdojo
