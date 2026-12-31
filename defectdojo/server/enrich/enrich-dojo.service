@@ -2,6 +2,8 @@
 Description=Add exploit data (KEV, EPSS, Exploit-DB, MSRC) to DefectDojo findings
 Wants=network-online.target
 After=network-online.target docker.service defender-dojo.service
+# somebody may press the button on the page several times in a row
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -9,6 +11,10 @@ Type=oneshot
 User=enrich-dojo
 CacheDirectory=enrich-dojo
 CacheDirectoryMode=0700
+# /var/lib/enrich-dojo: DefectDojo's page CVE Data asks for a run in the file request there, and
+# reads state.json. Nothing in it is secret.
+StateDirectory=enrich-dojo
+StateDirectoryMode=0755
 ExecStart=/usr/local/sbin/enrich-dojo -c /etc/enrich-dojo/enrich.json
 # exit 1 = some findings could not be updated, 2 = a list or DefectDojo was unreachable
 Nice=10

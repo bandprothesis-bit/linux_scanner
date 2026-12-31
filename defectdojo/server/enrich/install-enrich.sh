@@ -14,6 +14,8 @@ BIN=/usr/local/sbin/enrich-dojo
 CONF_DIR=/etc/enrich-dojo
 CONF=$CONF_DIR/enrich.json
 JOB_USER=enrich-dojo
+STATE=/var/lib/enrich-dojo
+DOJO_UID=1001             # the user that DefectDojo's containers run as
 UNIT_DIR=/etc/systemd/system
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo sh $0)" >&2; exit 1; }
@@ -26,8 +28,10 @@ while [ $# -gt 0 ]; do
         --no-ca) NO_CA=1; shift ;;
         --quiet) QUIET=1; shift ;;
         --uninstall)
-            systemctl disable --now enrich-dojo.timer 2>/dev/null || true
-            rm -f "$BIN" "$UNIT_DIR/enrich-dojo.service" "$UNIT_DIR/enrich-dojo.timer"
+            systemctl disable --now enrich-dojo.timer enrich-dojo.path 2>/dev/null || true
+            rm -f "$BIN" "$UNIT_DIR/enrich-dojo.service" "$UNIT_DIR/enrich-dojo.timer" "$UNIT_DIR/enrich-dojo.path"
+            # not the folder itself: DefectDojo's container has it mounted. Without the files its page says that the job is off
+            rm -f "$STATE/request" "$STATE/state.json"
             systemctl daemon-reload
             echo "CVE data job removed ($CONF kept; tags and fields in DefectDojo stay)."
             exit 0 ;;
@@ -44,11 +48,16 @@ id "$JOB_USER" >/dev/null 2>&1 || \
     useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$JOB_USER"
 install -d -m 0750 -o root -g "$JOB_USER" "$CONF_DIR"
 install -d -m 0700 -o "$JOB_USER" -g "$JOB_USER" /var/cache/enrich-dojo
+# the page CVE Data in DefectDojo writes the file request here, and nothing else (see enrich-dojo.path)
+install -d -m 0755 -o "$JOB_USER" -g "$JOB_USER" "$STATE"
+[ -f "$STATE/request" ] && [ ! -L "$STATE/request" ] || { rm -f "$STATE/request"; install -m 0644 -o "$DOJO_UID" -g "$DOJO_UID" /dev/null "$STATE/request"; }
+# only if it is wrong: any chown counts as a change and would start the job. -h: never through a link
+[ "$(stat -c %u "$STATE/request")" = "$DOJO_UID" ] || chown -h "$DOJO_UID" "$STATE/request"
 if [ ! -f "$CONF" ]; then
     install -m 0640 -o root -g "$JOB_USER" "$HERE/enrich.example.json" "$CONF"
     echo "created $CONF"
 fi
-install -m 0644 "$HERE/enrich-dojo.service" "$HERE/enrich-dojo.timer" "$UNIT_DIR/"
+install -m 0644 "$HERE/enrich-dojo.service" "$HERE/enrich-dojo.timer" "$HERE/enrich-dojo.path" "$UNIT_DIR/"
 if [ -n "$CA" ]; then
     install -m 0644 "$CA" "$CONF_DIR/ca.crt"
 fi
@@ -71,7 +80,7 @@ with open(p, "w") as f:
 PY
 fi
 systemctl daemon-reload
-systemctl enable --now enrich-dojo.timer
+systemctl enable --now enrich-dojo.timer enrich-dojo.path
 [ "$QUIET" -eq 0 ] || { echo "CVE data job installed ($CONF)"; exit 0; }
 
 cat <<EOT

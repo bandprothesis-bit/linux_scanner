@@ -159,7 +159,7 @@ install_cve_data() {
     [ -f /etc/enrich-dojo/enrich.json ] || new=1
     DD_API_TOKEN="$etok" sh enrich/install-enrich.sh --quiet --url "$site" ${ca_args[@]+"${ca_args[@]}"} \
         || { CVE_STATUS="not installed: see the message above"; return 1; }
-    CVE_STATUS="every day at about 06:30   (log: journalctl -u enrich-dojo)"
+    CVE_STATUS="every day at about 06:30   (now: Configuration > CVE Data; log: journalctl -u enrich-dojo)"
     if [ "$new" -eq 1 ]; then
         systemctl start --no-block enrich-dojo.service || true
         CVE_STATUS="first run started, then every day at about 06:30   (log: journalctl -u enrich-dojo)"
@@ -314,7 +314,7 @@ PY
 # ---------------------------------------------------------------- menu
 # "AI-Agents" in the Findings menu, only "Active Engagements" in the Engagements menu, "Machines" on
 # the dashboard and no weekly activity there, "VulnAgent" in the browser tab, no text in the footer, and the date of the last scan as the status of the agents' engagements:
-# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, the SMTP settings in vulnagent_mail.py, the server certificate in vulnagent_certificate.py, the actions on machines in vulnagent_actions.py and Ask VulnAgent in vulnagent_ask.py and vulnagent_lookups.py, loaded by one line in local_settings.py. Your own settings in that file stay.
+# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, the SMTP settings in vulnagent_mail.py, the server certificate in vulnagent_certificate.py, the button Check CVEs now in vulnagent_cve.py, the actions on machines in vulnagent_actions.py and Ask VulnAgent in vulnagent_ask.py and vulnagent_lookups.py, loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
     [ -f extra_settings/vulnagent_menu.py ] || { echo "   AI-Agents and Machines not added: extra_settings/vulnagent_menu.py is missing here"; return 0; }
@@ -346,6 +346,12 @@ PY
         echo "   Configuration menu: Server Certificate"
     else
         echo "   Server Certificate not added: extra_settings/vulnagent_certificate.py is missing here"
+    fi
+    if [ -f extra_settings/vulnagent_cve.py ]; then
+        chmod 644 extra_settings/vulnagent_cve.py
+        echo "   Configuration menu: CVE Data, with the button Check CVEs now"
+    else
+        echo "   CVE Data not added: extra_settings/vulnagent_cve.py is missing here"
     fi
     if [ -f extra_settings/vulnagent_actions.py ]; then
         chmod 644 extra_settings/vulnagent_actions.py
@@ -544,6 +550,7 @@ fi
 say "logo and menu (branding/)"
 apply_branding
 apply_menu
+[ -d /var/lib/enrich-dojo ] || install -d -m 755 /var/lib/enrich-dojo   # mounted into DefectDojo; install-enrich.sh gives it to the CVE data job
 say "starting"
 restart=0; if settings_changed; then restart=1; fi
 docker compose up -d

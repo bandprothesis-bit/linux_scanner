@@ -228,5 +228,121 @@ class NothingWritten(Base):
             self.assertEqual(len(calls), 1)
 
 
+class Service(Base):
+    """What the page CVE Data asks for and shows."""
+
+    def setUp(self):
+        Base.setUp(self)
+        self.state_dir = os.path.join(self.dir.name, "state")
+        os.mkdir(self.state_dir)
+        self.calls = []
+        self.press_during_run = None
+        test = self
+
+        class FakeDojo(object):
+            def __init__(self, cfg):
+                pass
+
+            def findings(self):
+                if test.press_during_run:
+                    test.press(test.press_during_run)
+                    test.press_during_run = None
+                return [{"id": 1, "vulnerability_ids": ["CVE-2026-0001"], "severity": "High", "title": "secret-host"},
+                        {"id": 2, "vulnerability_ids": [], "severity": "High", "title": "x"}]
+
+            def call(self, *a):
+                test.calls.append(a)
+
+        self.config = os.path.join(self.dir.name, "c.json")
+        with open(self.config, "w") as f:
+            json.dump({"cache_dir": self.dir.name, "msrc_months": 1}, f)
+        for ym in ("%d-%s" % (y, m) for y in range(2025, 2036) for m in ed.MONTHS):
+            self.web[self.cfg["msrc_url"] + ym] = DEC
+        for p in (mock.patch.object(ed, "Dojo", FakeDojo), mock.patch.dict(os.environ, {"STATE_DIRECTORY": self.state_dir}),
+                  mock.patch.object(ed.signal, "signal")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def press(self, number):
+        with open(os.path.join(self.state_dir, "request"), "w") as f:
+            f.write(number)
+
+    def run_job(self, *args):
+        self.asked = []
+        code = ed.main(["-c", self.config] + list(args))
+        with open(os.path.join(self.state_dir, "state.json")) as f:
+            return code, json.load(f)
+
+    def test_the_daily_run_uses_lists_of_today_and_the_button_downloads_all_four(self):
+        self.assertEqual(self.run_job()[0], 0)
+        self.assertEqual(len(self.asked), 4)
+        code, state = self.run_job()
+        self.assertEqual((code, self.asked), (0, []))
+        self.assertEqual({s["from"] for s in state["last"]["sources"]}, {"saved"})
+        self.press("0123456789abcdef")
+        code, state = self.run_job()
+        self.assertEqual((code, len(self.asked)), (0, 4))
+        self.assertEqual([(s["name"], s["from"]) for s in state["last"]["sources"]], [(n, "download") for n in ed.SOURCES])
+        self.assertTrue(state["last"]["asked"] and state["last"]["fresh"])
+        self.assertEqual(state["answered"], "0123456789abcdef")
+        self.assertNotIn("running", state)
+        # the same request isn't answered twice
+        self.run_job()
+        self.assertEqual(self.asked, [])
+
+    def test_fresh_on_the_command_line(self):
+        self.run_job()
+        self.run_job("--fresh")
+        self.assertEqual(len(self.asked), 4)
+
+    def test_pressed_while_the_daily_run_works(self):
+        self.run_job()
+        self.press_during_run = "00000000000000aa"
+        state = self.run_job()[1]
+        self.assertEqual((len(self.asked), state["answered"]), (4, "00000000000000aa"))
+
+    def test_one_source_down_all_are_asked_and_nothing_is_changed(self):
+        self.web[self.cfg["epss_url"]] = ed.FeedError("HTTP 503 from epss")
+        self.press("0123456789abcdef")
+        code, state = self.run_job()
+        self.assertEqual((code, self.calls), (2, []))
+        self.assertEqual([s["from"] for s in state["last"]["sources"]], ["download", "nowhere", "download", "download"])
+        self.assertEqual(state["last"]["result"], "failed")
+        self.assertIn("HTTP 503 from epss", state["last"]["problem"])
+
+    def test_a_saved_copy_is_named_as_such(self):
+        self.run_job()
+        self.web[self.cfg["exploitdb_url"]] = ed.FeedError("HTTP 503 from gitlab")
+        self.press("0123456789abcdef")
+        code, state = self.run_job()
+        self.assertEqual((code, state["last"]["sources"][2]["from"]), (0, "old copy"))
+        self.assertIn("503", state["last"]["sources"][2]["problem"])
+
+    def test_state_is_readable_and_names_no_finding(self):
+        self.run_job()
+        path = os.path.join(self.state_dir, "state.json")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+        with open(path) as f:
+            text = f.read()
+        self.assertNotIn("secret-host", text)
+        self.assertEqual(json.loads(text)["last"]["priority"], {"1": 1, "2": 0, "3": 0})
+
+    def test_a_strange_request_is_no_request(self):
+        for text in ("", "../../etc/passwd", "0123456789ABCDEF", "x" * 5000):
+            self.press(text)
+            self.assertIsNone(ed.State(self.state_dir).asked())
+
+    def test_stopped_by_systemd(self):
+        with mock.patch.object(ed.Feeds, "load", side_effect=ed.Stopped()):
+            code, state = self.run_job()
+        self.assertEqual((code, state["last"]["problem"]), (143, "the job was stopped"))
+        self.assertNotIn("running", state)
+
+    def test_by_hand_without_systemd_nothing_is_written(self):
+        with mock.patch.dict(os.environ, {"STATE_DIRECTORY": ""}):
+            self.assertEqual(ed.main(["-c", self.config]), 0)
+        self.assertEqual(os.listdir(self.state_dir), [])
+
+
 if __name__ == "__main__":
     unittest.main()

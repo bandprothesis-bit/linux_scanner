@@ -36,6 +36,14 @@ If a list cannot be downloaded, the saved copy is used for up to 7 days. After t
 
 `setup.sh` of [defectdojo/server](../README.md) does everything: it creates the DefectDojo user `vulnagent-enrich`, installs the job and starts the first run. On a server that already runs, update the folder and run `setup.sh` again ([how](../README.md#update-an-existing-installation)).
 
+Run it now, with new copies of all lists: *Configuration → CVE Data → Check CVEs now* in DefectDojo (administrators only), or on the server:
+
+```bash
+sudo -u enrich-dojo /usr/local/sbin/enrich-dojo --fresh
+```
+
+A run without `--fresh`, like the daily one, uses the lists that were downloaded in the last 20 hours, and for older months of Microsoft's list those of the last 7 days.
+
 See what the last run did:
 
 ```bash

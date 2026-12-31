@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the CVE data job when an administrator asks for it in DefectDojo
+
+[Path]
+# DefectDojo's container can write this one file and nothing else in the folder
+PathChanged=/var/lib/enrich-dojo/request
+Unit=enrich-dojo.service
+
+[Install]
+WantedBy=paths.target
