@@ -142,11 +142,17 @@ def _number(version):
     return tuple(int(n) for n in version.split(".")) if re.fullmatch(r"\d+(\.\d+)*", version) else (0,)
 
 
+def renamed(text):
+    """An agent's text for the page. The agents write DefectDojo, which people here know as VulnAgent. Not in
+    the database, so that results from before show it too. A machine's name, which is in quotes, stays."""
+    return re.sub(r"(?<![\w'./-])DefectDojo\b(?![./-]\w)", "VulnAgent", text)
+
+
 def refusal(agent, action):
     """Why this agent can't do it, or None."""
     if action in SINCE and _number(agent["version"]) < _number(SINCE[action]):
         return f"it needs version {SINCE[action]} or later of the agent. Install the new vulnagent.msi over the old one."
-    return agent["refuses"].get(action)
+    return renamed(agent["refuses"].get(action, "")) or None
 
 
 def ask(product, action, user):
@@ -232,6 +238,7 @@ def _shown(rows):
         row["label"] = ACTIONS[row["action"]][0] if row["action"] in ACTIONS else row["action"]
         row["state_text"], row["color"] = STATES.get(row["state"], (row["state"], "default"))
         row["open"] = row["state"] in {"waiting", "running"}
+        row["message"] = renamed(row["message"])
     return rows
 
 
@@ -597,7 +604,7 @@ ul.plain { margin: 0; padding: 0; list-style: none; columns: 2; column-gap: 32px
 {% if undo %}<h2>About this report</h2>
 <p>These settings have the values from before the first &ldquo;Apply safe hardening&rdquo; again. To turn the safe hardening on again, use that button on the tab Actions of this computer.</p>
 {% else %}<h2>How to undo this</h2>
-<p>Open this computer in DefectDojo, tab Actions, and choose <b>Undo safe hardening</b>. It puts back every value in the column Before. Or do it on the computer, in PowerShell as administrator:</p>
+<p>Open this computer in VulnAgent, tab Actions, and choose <b>Undo safe hardening</b>. It puts back every value in the column Before. Or do it on the computer, in PowerShell as administrator:</p>
 <p><code>&amp; &quot;$env:ProgramFiles\\vulnagent\\vulnagent-harden.ps1&quot; -Undo quick</code></p>
 {% endif %}
 <p class="muted">Written by {{ r.agent }} on the computer. The values were read again after the change.</p>
