@@ -103,7 +103,29 @@ FINDING_PAGES = {"findings_list_snippet.html": MERGE + BULK_DELETE + ENTRY, "vie
                  "view_finding.html": ENTRY}
 
 
-def load(page, status=STATUS, endpoints=ENDPOINTS, finding_groups=FINDING_GROUPS, findings=FINDING_PAGES):
+def detail(name):
+    return """  <tr>\n    <td><strong>{%% trans "%s" %%}</strong></td>\n    <td>\n      {{ x }}\n    </td>\n  </tr>\n""" % name
+
+
+ASSET_ROW = """  {% for field in personal_notifications_form.visible_fields %}\n  <tr>\n    <td>{{ field.label }}</td>\n  </tr>\n  {% endfor %}\n"""
+ASSET = "".join(map(detail, ("Platform", "Lifecycle", "Origin", "User Records", "Revenue", "JIRA"))) + ASSET_ROW
+DIVIDER = """    <li role="separator" class="divider"></li>\n"""
+
+
+def setting(*names):
+    """Entries of the Settings menu on an asset's pages, with the line above them."""
+    return DIVIDER + "".join("""    <li role="presentation">
+      <a href="{%% url '%s' product_tab.product.id %%}">
+        <i></i>
+      </a>
+    </li>\n""" % name for name in names)
+
+
+SETTINGS = (setting("add_api_scan_configuration", "view_api_scan_configurations") + setting("new_tool_product", "all_tool_product")
+            + setting("add_engagement_presets", "engagement_presets"))
+
+
+def load(page, status=STATUS, endpoints=ENDPOINTS, finding_groups=FINDING_GROUPS, findings=FINDING_PAGES, asset=ASSET):
     """Run the file as DefectDojo's settings do; return the loaders and what it logged."""
     with tempfile.TemporaryDirectory() as d:
         if page is not None:
@@ -112,6 +134,7 @@ def load(page, status=STATUS, endpoints=ENDPOINTS, finding_groups=FINDING_GROUPS
         os.mkdir(os.path.join(d, "dojo"))
         os.mkdir(os.path.join(d, "dojo", "url"))
         for name, text in {**status, **findings, "url/list.html": endpoints, "finding_groups_list.html": finding_groups,
+                           "view_product_details.html": asset,
                            "login.html": LOGIN, "report_cover_page.html": COVER}.items():
             with open(os.path.join(d, "dojo", name), "w", encoding="utf-8") as f:
                 f.write(text)
@@ -232,7 +255,7 @@ class MenuTest(unittest.TestCase):
 
     def test_adds_link_after_risk_accepted(self):
         with with_reports():
-            loaders, processors, log = load(TITLE + UNUSED + ADD_ASSET + MENU_REPORTS + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + TEMPLATES + "after\n" + MENU_ENDPOINTS + MENU_METRICS + FOOTER.replace("%s", TEXT))
+            loaders, processors, log = load(TITLE + SETTINGS + UNUSED + ADD_ASSET + MENU_REPORTS + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + TEMPLATES + "after\n" + MENU_ENDPOINTS + MENU_METRICS + FOOTER.replace("%s", TEXT))
         self.assertEqual(loaders[0][0], "django.template.loaders.locmem.Loader")
         self.assertEqual(re.sub(r".* as vulnagent_report .*\n", "", loaders[0][1]["base.html"]), TITLE_AFTER + MENU_REPORTS + "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
             """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + ENDPOINTS_LINK + FOOTER.replace("%s", ""))
@@ -273,6 +296,28 @@ class MenuTest(unittest.TestCase):
         self.assertIn(SYSTEM, page)
         self.assertIn(regulations + tab, page)
 
+    def test_hides_entries_of_an_assets_settings(self):
+        fields, history = setting("add_meta_data", "edit_meta_data"), setting("action_history")
+        page = load(fields + SETTINGS + history + ACCEPTED)[0][0][1]["base.html"]
+        self.assertTrue(page.startswith(fields + history + ACCEPTED))
+        # DefectDojo 3.6 has no tools; the presets go anyway
+        page, _, log = load(fields + setting("add_engagement_presets", "engagement_presets") + history + ACCEPTED)
+        self.assertTrue(page[0][1]["base.html"].startswith(fields + history + ACCEPTED))
+        self.assertNotIn("Presets", log)
+
+    def test_hides_details_and_notifications_of_an_asset(self):
+        page = load("")[0][0][1]["dojo/view_product_details.html"]
+        self.assertTrue(page.startswith(detail("Platform") + detail("JIRA")))
+        # the rows stay in the form, or saving it would clear them
+        row = page[len(detail("Platform") + detail("JIRA")):]
+        self.assertEqual(re.sub(r"<tr\{% if .*? style=.*?\{% endif %\}>", "<tr>", row), ASSET_ROW)
+        self.assertIn('field.name == "sla_breach" or field.name == "sla_breach_combined"', row)
+
+    def test_leaves_an_unknown_asset_page_alone(self):
+        loaders, _, log = load("", asset="other")
+        self.assertNotIn("dojo/view_product_details.html", loaders[0][1])
+        self.assertIn("can't hide every unused detail", log)
+
     def test_hides_add_asset(self):
         assets = """<a href="{% url 'product' %}">All</a>\n{% if request.user|can_add_product %}\n"""
         groups = """{% endif %}\n<a href="{% url 'add_product_type' %}">{{ labels.ORG_CREATE_LABEL }}</a>\n"""
@@ -311,6 +356,7 @@ class MenuTest(unittest.TestCase):
         self.assertIn("no Finding Templates found", log)
         self.assertIn("no Metrics menu found", log)
         self.assertIn("no Add Asset found", log)
+        self.assertIn("no Engagement Presets found", log)
         self.assertIn("0 of Note Types and CI/CD Infrastructure found", log)
         self.assertIn("no text found", log)
 

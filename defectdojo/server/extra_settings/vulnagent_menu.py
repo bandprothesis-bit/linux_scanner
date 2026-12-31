@@ -1,4 +1,4 @@
-"""Twenty-two changes to DefectDojo's pages, for which it has no setting:
+"""Twenty-three changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - No "Finding Templates" in the Findings menu, and no Metrics menu. Their pages still open by their
@@ -9,6 +9,10 @@
   empty. Those pages still open by their address too.
 - No "Add Asset" in the Assets menu: the agents make their own. All Assets still offers it, in the
   menu of its wrench button.
+- Less on the pages of an asset: no API Scan Configurations, Tools and Engagement Presets in its
+  Settings menu, no Lifecycle, Origin, User Records and Revenue among its details, and no SLA breach
+  among its notifications. Its Edit page still has the four details, and Configuration >
+  Notifications still has SLA breach.
 - Only "Active Engagements" in the Engagements menu. The pages of the other entries still open by
   their address.
 - "Vulnerable Endpoints" as a plain link in place of the Endpoints menu. The pages of its other
@@ -419,6 +423,34 @@ class KeepFindings:
         raise PermissionDenied(self.WHY)
 
 
+def _asset_page(directory):
+    """An asset's page without the details that the agents don't fill, and without SLA breach among its
+    notifications. Those two rows stay in the form, unseen: the form saves all its boxes at once, so
+    without them it would clear what somebody had ticked there."""
+    name = "dojo/view_product_details.html"
+    detail = re.compile(
+        r"""^[ \t]*<tr>[ \t]*\n[ \t]*<td><strong>\{% trans "(?:Lifecycle|Origin|User Records|Revenue)" %\}</strong></td>[ \t]*\n"""
+        r"""(?:(?![ \t]*</tr>).*\n)*[ \t]*</tr>[ \t]*\n""", re.M)
+    row = re.compile(r"""^([ \t]*\{% for field in personal_notifications_form\.visible_fields %\}[ \t]*\n[ \t]*<tr)>""", re.M)
+    try:
+        with open(os.path.join(directory, name), encoding="utf-8") as f:
+            page, details = detail.subn("", f.read())
+    except OSError:
+        page, details = "", 0
+    page, rows = row.subn(
+        r"""\1{% if field.name == "sla_breach" or field.name == "sla_breach_combined" %} style="display: none"{% endif %}>""", page)
+    if details != 4 or not rows:
+        print(f"vulnagent_menu: can't hide every unused detail and notification in this DefectDojo's {name}", file=sys.stderr)
+    return {name: page} if details or rows else {}
+
+
+def _settings_pair(first, second):
+    """Two entries of the Settings menu on an asset's pages, with the line above them."""
+    entry = (r"""[ \t]*<li role="presentation">[ \t]*\n[ \t]*<a href="\{%% url '%s' [^\n]*\n"""
+             r"""(?:(?![ \t]*</li>).*\n)*[ \t]*</li>[ \t]*\n""")
+    return re.compile(r"""^[ \t]*<li role="separator" class="divider"></li>[ \t]*\n""" + entry % first + entry % second, re.M)
+
+
 def _finding_groups_page(directory):
     """The page of Open, All and Closed Findings Groups, with our report in place of its list. The
     report includes that list, see GROUP_FINDINGS."""
@@ -601,6 +633,12 @@ def _add(templates, reports=None, mail=None, actions=None, ask=None, certificate
         page, found = add_asset.subn("", page, count=1)
         if not found:
             print("vulnagent_menu: no Add Asset found in this DefectDojo's menu", file=sys.stderr)
+        # nothing in the log without the first two: they need the tools that DefectDojo 3.6 removes
+        page = _settings_pair("add_api_scan_configuration", "view_api_scan_configurations").sub("", page)
+        page = _settings_pair("new_tool_product", "all_tool_product").sub("", page)
+        page, found = _settings_pair("add_engagement_presets", "engagement_presets").subn("", page)
+        if not found:
+            print("vulnagent_menu: no Engagement Presets found in this DefectDojo's asset pages", file=sys.stderr)
         if reports:
             page, found = builder.subn(lambda m: reports.menu(m[1], m[2]) + m[0], page, count=1)
             if not found:
@@ -648,6 +686,7 @@ def _add(templates, reports=None, mail=None, actions=None, ask=None, certificate
         pages.update(_endpoints_page(templates[0]["DIRS"][0]))
         pages.update(_finding_groups_page(templates[0]["DIRS"][0]))
         pages.update(_finding_pages(templates[0]["DIRS"][0]))
+        pages.update(_asset_page(templates[0]["DIRS"][0]))
         options = templates[0]["OPTIONS"]
         loaders = options["loaders"]
         if loaders[0][0] == "django.template.loaders.cached.Loader":  # always, except in debug mode
