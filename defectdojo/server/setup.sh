@@ -324,6 +324,7 @@ PY
         chmod 644 "$f"
     fi
     chmod 644 extra_settings/vulnagent_menu.py
+    echo "   Findings can't be deleted, only closed"
     if [ -f extra_settings/vulnagent_reports.py ]; then
         chmod 644 extra_settings/vulnagent_reports.py
         echo "   Reports menu: Executive Report, Group Report, High-Risk Machines"
