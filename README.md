@@ -153,4 +153,4 @@ For a central web console, send every machine's findings to DefectDojo with the 
 
 ## License
 
-Copyright (c) 2026 @@OWNER@@. All rights reserved. The code can be read here, but it is not open source: using, copying, changing or distributing it needs written permission. See [LICENSE](LICENSE), and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the parts that belong to others.
+Copyright (c) 2026 Panos Evangelopoulos. All rights reserved. The code can be read here, but it is not open source: using, copying, changing or distributing it needs written permission. See [LICENSE](LICENSE), and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the parts that belong to others.
