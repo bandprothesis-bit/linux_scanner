@@ -150,3 +150,7 @@ For a central web console, send every machine's findings to DefectDojo with the 
 - **Unidentified JARs:** JARs without `META-INF/maven/.../pom.properties` cannot be identified reliably. They are counted in the report but not checked.
 - **Containers:** The agent does not scan container images or statically linked binaries other than Go. Use Trivy or Grype for container images.
 - **Network access:** The agent needs outbound HTTPS to `api.osv.dev` and `endoflife.date`. Vulnerability details are cached in `/var/lib/vulnagent/cache`.
+
+## License
+
+Copyright (c) 2026 Panos Evangelopoulos. All rights reserved. The code can be read here, but it is not open source: using, copying, changing or distributing it needs written permission. See [LICENSE](LICENSE), and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the parts that belong to others.
