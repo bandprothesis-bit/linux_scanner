@@ -36,6 +36,8 @@ MENU_ENDPOINTS = """  <div x-data="{ open: false }">
   </div>
 """
 TEMPLATES = """    <a href="{% url 'templates' %}" class="x">{% trans "Finding Templates" %}</a>\n"""
+UNUSED = """    <a href="{% url 'note_type' %}" class="x">{% trans "Note Types" %}</a>
+    <a href="{% url 'cicd_infrastructure' %}" class="x">{% trans "CI/CD Infrastructure" %}</a>\n"""
 ADD_ASSET = """    <a href="{% url 'new_product' %}" class="x">{{ labels.ASSET_CREATE_LABEL }}</a>\n"""
 MENU_REPORTS = """    <a href="{% url 'report_builder' %}" @click.prevent="open = !open"
        class="x"><span>{% trans "Reports" %}</span></a>
@@ -230,7 +232,7 @@ class MenuTest(unittest.TestCase):
 
     def test_adds_link_after_risk_accepted(self):
         with with_reports():
-            loaders, processors, log = load(TITLE + ADD_ASSET + MENU_REPORTS + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + TEMPLATES + "after\n" + MENU_ENDPOINTS + MENU_METRICS + FOOTER.replace("%s", TEXT))
+            loaders, processors, log = load(TITLE + UNUSED + ADD_ASSET + MENU_REPORTS + "before\n" + ACTIVE + OTHERS + "</div>\n" + ACCEPTED + TEMPLATES + "after\n" + MENU_ENDPOINTS + MENU_METRICS + FOOTER.replace("%s", TEXT))
         self.assertEqual(loaders[0][0], "django.template.loaders.locmem.Loader")
         self.assertEqual(re.sub(r".* as vulnagent_report .*\n", "", loaders[0][1]["base.html"]), TITLE_AFTER + MENU_REPORTS + "before\n" + ACTIVE + "</div>\n" + ACCEPTED +
             """    <a href="{% url 'open_findings' %}?tags=ai-agent" class="x y">AI-Agents</a>\n""" + "after\n" + ENDPOINTS_LINK + FOOTER.replace("%s", ""))
@@ -258,15 +260,18 @@ class MenuTest(unittest.TestCase):
         self.assertNotIn("Finding Templates", page)
         self.assertTrue(page.endswith("{% if x %}\n{% endif %}\n" + other + other + tab))
 
-    def test_hides_the_tool_entries_of_the_configuration_menu(self):
+    def test_hides_entries_of_the_configuration_menu(self):
         entry = """{%% if "x"|y:request %%}\n    <a href="{%% url '%s' %%}" class="x">{%% trans "%s" %%}</a>\n{%% endif %%}\n"""
-        infrastructure = entry % ("cicd_infrastructure", "CI/CD Infrastructure")
+        regulations = entry % ("regulations", "Regulations")  # an entry that stays
         tab = """<a href="{% url 'all_tool_product' 1 %}">View Tools</a>\n"""
-        page = load(SYSTEM + entry % ("tool_config", "Tool Configuration") + entry % ("tool_type", "Tool Type") +
-                    infrastructure + tab + ACCEPTED)[0][0][1]["base.html"]
-        self.assertNotIn("'tool_", page)
+        hidden = [("note_type", "Note Types"), ("tool_config", "Tool Configuration"), ("tool_type", "Tool Type"),
+                  ("cicd_infrastructure", "CI/CD Infrastructure")]
+        page = load(SYSTEM + "".join(entry % h for h in hidden) + regulations + tab + ACCEPTED)[0][0][1]["base.html"]
+        for name, text in hidden:
+            self.assertNotIn(f"'{name}'", page)
+            self.assertNotIn(text, page)
         self.assertIn(SYSTEM, page)
-        self.assertIn(infrastructure + tab, page)
+        self.assertIn(regulations + tab, page)
 
     def test_hides_add_asset(self):
         assets = """<a href="{% url 'product' %}">All</a>\n{% if request.user|can_add_product %}\n"""
@@ -306,6 +311,7 @@ class MenuTest(unittest.TestCase):
         self.assertIn("no Finding Templates found", log)
         self.assertIn("no Metrics menu found", log)
         self.assertIn("no Add Asset found", log)
+        self.assertIn("0 of Note Types and CI/CD Infrastructure found", log)
         self.assertIn("no text found", log)
 
     def test_removes_the_footer_text_without_a_known_menu(self):
