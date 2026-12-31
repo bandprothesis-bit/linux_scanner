@@ -1,4 +1,4 @@
-"""Twenty-one changes to DefectDojo's pages, for which it has no setting:
+"""Twenty-two changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - No "Finding Templates" in the Findings menu, and no Metrics menu. Their pages still open by their
@@ -35,6 +35,8 @@
   server for the notifications. The page and the mail connection are in vulnagent_mail.py.
 - "Server Certificate" in the Configuration menu, for administrators: use a certificate of your own.
   And a line on their dashboard when it ends soon. In vulnagent_certificate.py.
+- "CVE Data" in the Configuration menu, for administrators: a button that runs the daily CVE data job
+  now, and how its last run went. In vulnagent_cve.py.
 - "Actions" among the tabs of each machine, for administrators: ask its agent to scan, update,
   restart or check the hardening. The page and what the agents ask for are in vulnagent_actions.py.
 - "Ask VulnAgent" in the main menu, below Dashboard: questions to an AI model about the machines and
@@ -525,7 +527,17 @@ def _certificate():
         return None
 
 
-def _add(templates, reports=None, mail=None, actions=None, ask=None, certificate=None):
+def _cve():
+    """vulnagent_cve.py, or None: without it the CVE data job runs once a day, or from the command line."""
+    try:
+        from dojo.settings import vulnagent_cve  # noqa: PLC0415
+        return vulnagent_cve
+    except ImportError as e:
+        print(f"vulnagent_menu: no CVE Data added: {e!r}", file=sys.stderr)
+        return None
+
+
+def _add(templates, reports=None, mail=None, actions=None, ask=None, certificate=None, cve=None):
     # the link is a copy of the one to "Risk Accepted Findings", so it looks the same
     beside = re.compile(
         r"""^([ \t]*)<a href="\{% url 'accepted_findings' %\}"([^>\n]*)>[^\n]*</a>[ \t]*\n""", re.M)
@@ -606,6 +618,11 @@ def _add(templates, reports=None, mail=None, actions=None, ask=None, certificate
                 print("vulnagent_menu: no place for Server Certificate in this DefectDojo's Configuration menu", file=sys.stderr)
             pages.update(certificate.PAGES)
             pages["dojo/dashboard.html"] += certificate.DASHBOARD  # says when it expires soon
+        if cve:
+            page, found = system_settings.subn(lambda m: m[0] + cve.menu(m[1], m[2]), page, count=1)
+            if not found:
+                print("vulnagent_menu: no place for CVE Data in this DefectDojo's Configuration menu", file=sys.stderr)
+            pages.update(cve.PAGES)
         if actions:
             page, found = components.subn(lambda m: actions.tab(m[1]) + m[0], page, count=1)
             if not found:
@@ -649,10 +666,10 @@ def _add(templates, reports=None, mail=None, actions=None, ask=None, certificate
 
 
 if "TEMPLATES" in globals():
-    _report_pages, _mail_page, _action_pages, _ask_pages, _certificate_page = (
-        _reports(), _mail(globals().get("EMAIL_BACKEND")), _actions(), _ask(), _certificate())
-    _add(TEMPLATES, _report_pages, _mail_page, _action_pages, _ask_pages, _certificate_page)  # noqa: F821
-    for _pages in filter(None, (_report_pages, _mail_page, _action_pages, _ask_pages, _certificate_page)):
+    _report_pages, _mail_page, _action_pages, _ask_pages, _certificate_page, _cve_page = (
+        _reports(), _mail(globals().get("EMAIL_BACKEND")), _actions(), _ask(), _certificate(), _cve())
+    _add(TEMPLATES, _report_pages, _mail_page, _action_pages, _ask_pages, _certificate_page, _cve_page)  # noqa: F821
+    for _pages in filter(None, (_report_pages, _mail_page, _action_pages, _ask_pages, _certificate_page, _cve_page)):
         EXTRA_URL_PATTERNS = [*globals().get("EXTRA_URL_PATTERNS", ()), *_pages.urls(globals().get("URL_PREFIX", ""))]
     if _mail_page:
         EMAIL_BACKEND = _mail_page.BACKEND

@@ -127,19 +127,24 @@ DefectDojo restarts by itself after a reboot.
 
 ## CVE data
 
+**Check now:** administrators (superusers) open *Configuration → CVE Data* in DefectDojo and press *Check CVEs now*. The job then downloads all four lists again (Microsoft, CISA KEV, EPSS and Exploit-DB), compares them with the open findings and shows for each list whether a new copy arrived. This usually takes a minute or two. It rates the findings that are there already: to look for new vulnerabilities on a machine, use *Actions → Scan now* on its page first.
+
 `setup.sh` installs a job on this server that runs every day at about 06:30, after the agents' uploads. It compares the open findings with public lists and adds the tags `priority-1`, `priority-2` or `priority-3`, the EPSS score, whether the vulnerability is known to be exploited, and the reasons. For a missing Windows update it looks up which CVEs the update fixes. To see what to patch first, open *Findings → Open findings* with the tag `priority-1`.
 
 It only downloads complete lists, so nothing about your machines leaves the network. The server needs HTTPS to the hosts in [enrich/README.md](enrich/README.md), which also explains the tags and the settings.
 
 | To do this | Run |
 |---|---|
-| Run it now | `systemctl start enrich-dojo` (the first run takes a few minutes) |
+| Run it now, with new copies of all lists | *Configuration → CVE Data → Check CVEs now* in DefectDojo |
+| Run it now, with the lists of the last 20 hours | `systemctl start enrich-dojo` (the first run takes a few minutes) |
 | See what it did | `journalctl -u enrich-dojo -n 40` |
 | See when it runs next | `systemctl list-timers enrich-dojo.timer` |
 | Remove it and keep it off | `./setup.sh --no-cve-data` |
 | Turn it on again | set `CVE_DATA=true` in `.env`, then `./setup.sh` |
 
 The job has its own user on the server (`enrich-dojo`, without any rights) and its own DefectDojo user (`vulnagent-enrich`), which can only work in the organizations that the agents upload into.
+
+The button works through the folder `/var/lib/enrich-dojo`: DefectDojo's container can write one file there, `request`, which holds nothing but a random number. systemd watches it (`enrich-dojo.path`) and starts the job. The page can't start anything else on the server. Who pressed the button is in `docker compose logs uwsgi | grep vulnagent_cve`.
 
 ## Email notifications
 
@@ -331,7 +336,7 @@ The *Status* of the agents' engagements shows the date of the last scan, for exa
 
 The reports count like *Vulnerable Endpoints*: hardening findings, accepted risks and false positives are left out, and Critical and High per machine are the same numbers. Unlike that page, a machine also counts as high-risk when its only urgent vulnerability is a Medium or Low one that is known to be exploited. The end of each report says how it counts and how many findings it leaves out. The risk of a machine is the severity of its worst open vulnerability, and Critical if one of them is known to be exploited; that comes from the daily CVE job, and the report says so when the job has not run. Machines that were not scanned in the last 7 days are named at the top. Each user gets a report on their own machines only, so sign in with an account that sees all of a customer's machines, and only those, before you make a report for that customer. A saved PDF holds no links to this server. The numbers for these limits are at the top of `extra_settings/vulnagent_reports.py`.
 
-*Configuration → SMTP Settings* is described under [Email notifications](#email-notifications), *Server Certificate* under [Your own certificate](#your-own-certificate), *Ask VulnAgent* in the menu and in *Configuration* under [Ask VulnAgent](#ask-vulnagent).
+*Configuration → SMTP Settings* is described under [Email notifications](#email-notifications), *Server Certificate* under [Your own certificate](#your-own-certificate), *CVE Data* under [CVE data](#cve-data), *Ask VulnAgent* in the menu and in *Configuration* under [Ask VulnAgent](#ask-vulnagent).
 
 *Findings → AI-Agents* is added by `setup.sh` as well: it lists the open findings with the tag `ai-agent`. So is *Machines* on the dashboard: the number of assets that the signed-in user may see. The dashboard no longer has the panel *Weekly activity, displayed by day, of findings you reported*. The browser tab says *VulnAgent* instead of *DefectDojo*, on the login page too. `setup.sh` also removes the text at the bottom of every page (version, documentation link, license and copyright lines) and leaves the logo there; the version is `DD_VERSION` in `.env`, and DefectDojo's license is in [its repository](https://github.com/DefectDojo/django-DefectDojo/blob/master/LICENSE.md). The *Engagements* menu keeps only *Active Engagements*; the other pages still open by their address, for example `/engagement/all`, `/test_type` or `/dev_env`. *Finding Templates* and the whole *Metrics* menu are hidden in the same way: their pages still open at `/template` and `/metrics?date=5&view=dashboard`, and each asset keeps its own *Metrics* tab. So are *Tool Type* and *Tool Configuration* in the *Configuration* menu (`/tool_type`, `/tool_config`): they connect DefectDojo to other products such as SonarQube, the agents don't use them, and DefectDojo 3.6 removes them. *Note Types* and *CI/CD Infrastructure* are hidden from that menu too (`/note_type`, `/cicd_infrastructure`), because the agents fill neither list. And so is *Add Asset* in the *Assets* menu, because the agents make their own assets; to add one by hand, use the wrench button on *All Assets*. To undo all of these, put a `#` before the `_include(...)` line in `extra_settings/local_settings.py`, then run `sudo ./setup.sh`. They are applied again to each DefectDojo version at start, so an upgrade needs nothing extra.
 

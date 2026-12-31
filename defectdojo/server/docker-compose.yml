@@ -107,6 +107,13 @@ services:
         read_only: true
       - media:/app/media
       - certificate:/run/vulnagent-certificate
+      # how the page CVE Data asks the CVE data job on this server for a run, and sees how it went.
+      # This container can write only the file request in it.
+      - type: bind
+        source: /var/lib/enrich-dojo
+        target: /run/vulnagent-cve
+        bind:
+          create_host_path: true
 
   celerybeat:
     <<: *django

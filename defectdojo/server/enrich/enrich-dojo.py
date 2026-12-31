@@ -19,10 +19,16 @@ Nothing about your machines is sent out: whole lists are downloaded, no CVE or h
 name is looked up online. If a list cannot be downloaded and the saved copy is too
 old, nothing is written, so a network problem never looks like "not exploited".
 
+As a systemd service it also answers the button "Check CVEs now" of DefectDojo's page
+Configuration > CVE Data. The page writes a number into the file request in the job's state
+folder, which starts the service (enrich-dojo.path). The job then downloads every list again
+and says in state.json how far it is and how it went. See extra_settings/vulnagent_cve.py.
+
 Only the Python 3.6+ standard library is required.
 
   enrich-dojo --dry-run                 show what would change
   enrich-dojo                           update DefectDojo
+  enrich-dojo --fresh                   the same, and download every list again
   enrich-dojo --file scan.json -o out.json   enrich a report file instead
 """
 
@@ -33,6 +39,7 @@ import io
 import json
 import os
 import re
+import signal
 import socket
 import ssl
 import stat
@@ -43,7 +50,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MARK = "Exploit data (enrich-dojo):"      # first line of an Impact text this job wrote
 
 DEFAULT_CONFIG = {
@@ -68,12 +75,14 @@ DEFAULT_CONFIG = {
 
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 KB_RE = re.compile(r"^KB\d{6,8}$")
+REQUEST_RE = re.compile(r"^[0-9a-f]{16}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 MAX_DOWNLOAD = 64 * 1024 * 1024
 MAX_UNPACKED = 256 * 1024 * 1024
 MAX_MSRC_DOCS = 36
 FRESH_HOURS = 20                          # a saved list this new is not downloaded again
+SOURCES = ("CISA KEV", "EPSS", "Exploit-DB", "Microsoft")
 # fewer entries than this = a broken download, not a real list
 MIN_KEV, MIN_EPSS, MIN_EDB = 1000, 100000, 10000
 OUR_TAGS = {"priority-1", "priority-2", "priority-3", "exploited", "kev", "ransomware",
@@ -82,6 +91,10 @@ OUR_TAGS = {"priority-1", "priority-2", "priority-3", "exploited", "kev", "ranso
 
 class FeedError(Exception):
     pass
+
+
+class Stopped(BaseException):
+    """systemd stops the job (or its time is up)."""
 
 
 def log(msg, *args):
@@ -113,6 +126,70 @@ def load_config(path, required=True):
     cfg["cache_dir"] = (cfg["cache_dir"] or os.environ.get("CACHE_DIRECTORY", "").split(":")[0]
                         or os.path.expanduser("~/.cache/enrich-dojo"))
     return cfg
+
+
+# --------------------------------------------------------------------------
+# what the page CVE Data shows
+# --------------------------------------------------------------------------
+
+class State(object):
+    """The files request and state.json in the job's state folder. Without a folder (a run by hand,
+    or an old systemd) it does nothing. state.json never names a machine or a finding, because
+    every user of this server can read it."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.data = self.load()
+
+    def load(self):
+        if not self.folder:
+            return {}
+        try:
+            with open(os.path.join(self.folder, "state.json"), encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save(self):
+        if not self.folder:
+            return
+        path = os.path.join(self.folder, "state.json")
+        try:
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.data, f, indent=1)
+            os.chmod(path + ".tmp", 0o644)  # DefectDojo's container has another user
+            os.replace(path + ".tmp", path)
+        except OSError as e:  # the findings matter more than this page
+            log("warning: cannot write %s: %s", path, e.strerror)
+
+    def asked(self):
+        """The number that the page wrote, if no run has answered it yet."""
+        if not self.folder:
+            return None
+        try:
+            with open(os.path.join(self.folder, "request"), "rb") as f:
+                number = f.read(100).decode("ascii", "replace").strip()
+        except OSError:
+            return None
+        return number if REQUEST_RE.match(number) and number != self.data.get("answered") else None
+
+    def start(self, number, fresh):
+        if number:
+            self.data["answered"] = number
+        self.data["running"] = {"started": int(time.time()), "asked": bool(number), "fresh": fresh}
+        self.step("Reading the open findings")
+
+    def step(self, text):
+        if self.data.get("running"):
+            self.data["running"].update(step=text, seen=int(time.time()))
+            self.save()
+
+    def finish(self, result):
+        run = self.data.pop("running", None) or {}
+        self.data["last"] = dict(result, started=run.get("started"), finished=int(time.time()),
+                                 asked=bool(run.get("asked")), fresh=bool(run.get("fresh")))
+        self.save()
 
 
 # --------------------------------------------------------------------------
@@ -248,16 +325,22 @@ def read_msrc(data):
 class Feeds(object):
     """Downloaded lists with a saved copy each. A list is either usable or a FeedError."""
 
-    def __init__(self, cfg, now=None):
+    def __init__(self, cfg, now=None, fresh=False, step=None):
         self.cfg = cfg
         self.now = now or time.time()
+        self.fresh = fresh                # download every list again, also one saved an hour ago
+        self.step = step or (lambda text: None)
+        self.sources = []                 # for each list: where it came from this time, and its size
         self.kev, self.epss, self.exploits = {}, {}, set()
         self.msrc_status, self.kb_cves = {}, {}
         self.info = {}
 
     def fetch(self, name, urls, parse, fresh_hours=FRESH_HOURS, pack=None, read_saved=None,
               accept="*/*"):
+        """The list, and a note of where it came from in self.got."""
         read_saved = read_saved or parse
+        if self.fresh:
+            fresh_hours = 0
         path = os.path.join(self.cfg["cache_dir"], name)
         try:
             age = max(0.0, self.now - os.path.getmtime(path)) / 3600
@@ -265,7 +348,9 @@ class Feeds(object):
             age = None
         if age is not None and age < fresh_hours:
             try:
-                return self.read(path, read_saved)
+                result = self.read(path, read_saved)
+                self.got = {"from": "saved", "time": int(self.now - age * 3600)}
+                return result
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 age = None  # damaged copy: download again
         errors, missing = [], 0
@@ -288,11 +373,13 @@ class Feeds(object):
             with open(tmp, "wb") as f:
                 f.write(pack(result) if pack else data)
             os.replace(tmp, path)
+            self.got = {"from": "download", "time": int(time.time())}
             return result
         if age is not None and age <= float(self.cfg["max_cache_days"]) * 24:
             try:
                 result = self.read(path, read_saved)
                 log("warning: %s: %s. Using the copy saved %d hours ago.", name, "; ".join(errors), age)
+                self.got = {"from": "old copy", "time": int(self.now - age * 3600), "problem": "; ".join(errors)}
                 return result
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 pass
@@ -305,18 +392,50 @@ class Feeds(object):
         with open(path, "rb") as f:
             return parse(f.read())
 
+    def source(self, name, load):
+        """Load one of the lists and note how that went. Returns what went wrong, if anything did."""
+        self.step("Downloading: " + name if self.fresh else "Reading the list: " + name)
+        self.got = {}
+        try:
+            size = load()
+        except (FileNotFoundError, FeedError) as e:
+            problem = str(e) if isinstance(e, FeedError) else "%s: not found at the configured address" % e
+            self.sources.append({"name": name, "from": "nowhere", "problem": problem})
+            return problem
+        self.sources.append(dict(self.got, name=name, size=size))
+        return None
+
     def load(self, kb_months):
         c = self.cfg
-        try:
+
+        def kev():
             self.kev = self.fetch("kev.json", [u for u in (c["kev_url"], c["kev_mirror_url"]) if u], parse_kev)
+            return len(self.kev)
+
+        def epss():
             self.epss = self.fetch("epss.csv.gz", [c["epss_url"]], parse_epss)
-            if c["use_exploitdb"]:
-                self.exploits = self.fetch("exploitdb.csv", [c["exploitdb_url"]], parse_exploitdb)
-        except FileNotFoundError as e:
-            raise FeedError("%s: not found at the configured address" % e)
+            return len(self.epss)
+
+        def exploitdb():
+            self.exploits = self.fetch("exploitdb.csv", [c["exploitdb_url"]], parse_exploitdb)
+            return len(self.exploits)
+
+        def msrc():
+            self.load_msrc(kb_months)
+            return len(self.msrc_status)
+
+        lists = [(SOURCES[0], kev, True), (SOURCES[1], epss, True), (SOURCES[2], exploitdb, c["use_exploitdb"]),
+                 (SOURCES[3], msrc, c["use_msrc"])]
+        problems = []
+        for name, load, wanted in lists:  # all of them, so that one run says everything that is wrong
+            if wanted:
+                problems.append(self.source(name, load))
+            else:
+                self.sources.append({"name": name, "from": "off"})
+        if any(problems):
+            raise FeedError("; ".join(filter(None, problems)))
         self.info = {"kev": len(self.kev), "epss": len(self.epss), "exploitdb_cves": len(self.exploits)}
         if c["use_msrc"]:
-            self.load_msrc(kb_months)
             self.info.update(msrc_cves=len(self.msrc_status), msrc_kbs=len(self.kb_cves))
         log("lists: %s", ", ".join("%s %d" % kv for kv in sorted(self.info.items())))
 
@@ -332,7 +451,9 @@ class Feeds(object):
             log("warning: updates from %d different months are missing; reading the newest %d months",
                 len(months), MAX_MSRC_DOCS)
             months = months[:MAX_MSRC_DOCS]
-        for ym in months:
+        got = []
+        for n, ym in enumerate(months):
+            self.step("%s: Microsoft, month %d of %d" % ("Downloading" if self.fresh else "Reading the list", n + 1, len(months)))
             doc = "%d-%s" % (ym[0], MONTHS[ym[1] - 1])
             try:
                 status, kbs = self.fetch("msrc-%s.json" % doc, [self.cfg["msrc_url"].rstrip("/") + "/" + doc], parse_msrc,
@@ -342,12 +463,16 @@ class Feeds(object):
                 if ym == recent[0]:
                     continue  # this month's list comes out on patch Tuesday
                 raise FeedError("MSRC has no list for " + doc)
+            got.append(self.got)
             rank = {"": 0, "likely": 1, "exploited": 2}
             for cve, s in status.items():
                 if rank[s] >= rank[self.msrc_status.get(cve, "")]:
                     self.msrc_status[cve] = s
             for kb, cves in kbs.items():
                 self.kb_cves.setdefault(kb, set()).update(cves)
+        # one line for all months: the worst of them, and the oldest of those
+        order = ["old copy", "saved", "download"]
+        self.got = min(got, key=lambda g: (order.index(g["from"]), g["time"])) if got else {"from": "download", "time": int(time.time())}
 
 
 # --------------------------------------------------------------------------
@@ -520,16 +645,24 @@ def kb_months(findings):
     return out
 
 
-def run_dojo(cfg, dry_run):
+def run_dojo(cfg, dry_run, fresh=False, state=None, result=None):
+    """result: a dict that gets what the page CVE Data shows, as far as the run came."""
+    state = state or State("")
+    result = {} if result is None else result
     dojo = Dojo(cfg)
     findings = dojo.findings()
     log("%d open findings in DefectDojo", len(findings))
-    feeds = Feeds(cfg)
+    feeds = Feeds(cfg, fresh=fresh, step=state.step)
+    result["sources"] = feeds.sources
     feeds.load(kb_months(findings))
     counts = {1: 0, 2: 0, 3: 0}
     changed = failed = 0
     urgent = []
-    for f in findings:
+    shown = 0
+    for n, f in enumerate(findings):
+        if time.time() - shown > 3:
+            shown = time.time()
+            state.step("Updating the findings: %d of %d" % (n, len(findings)))
         e = rate(ids_of(f), f.get("severity"), feeds, cfg)
         if not e:
             continue
@@ -549,6 +682,7 @@ def run_dojo(cfg, dry_run):
                     raise RuntimeError("giving up: no finding could be updated")
                 continue
         changed += 1
+    result.update(findings=len(findings), priority={str(k): v for k, v in counts.items()}, updated=changed, failed=failed)
     for f, e in urgent[:20]:
         log("  priority 1: #%d %s - %s", f["id"], f["title"][:90], e["reasons"][0])
     if len(urgent) > 20:
@@ -560,18 +694,46 @@ def run_dojo(cfg, dry_run):
     return 1 if failed else 0
 
 
+def run_service(cfg, fresh, state):
+    """run_dojo(), told to the page CVE Data. And once more if somebody pressed its button meanwhile:
+    systemd doesn't start a service that is still running."""
+    while True:
+        number, result, error = state.asked(), {}, None
+        if number:
+            log("asked for on the page CVE Data: downloading every list again")
+        state.start(number, fresh or bool(number))
+        try:
+            code = run_dojo(cfg, False, fresh or bool(number), state, result)
+            result["result"] = "partly" if code else "ok"
+        except (FeedError, RuntimeError, OSError) as e:
+            error = e
+            result.update(result="failed", problem=str(e))
+        except BaseException as e:
+            result.update(result="failed", problem="the job was stopped" if isinstance(e, Stopped)
+                          else "%s: %s" % (type(e).__name__, e))
+            raise
+        finally:
+            state.finish(result)
+        if not state.asked():
+            if error:
+                raise error
+            return code
+        if error:
+            log("ERROR: %s", error)
+
+
 # --------------------------------------------------------------------------
 # report files
 # --------------------------------------------------------------------------
 
-def run_file(cfg, path, output):
+def run_file(cfg, path, output, fresh=False):
     try:
         with open(path, encoding="utf-8-sig") as f:
             rep = json.load(f)
         findings = rep["findings"]
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise SystemExit("%s is not a scan report: %s" % (path, e))
-    feeds = Feeds(cfg)
+    feeds = Feeds(cfg, fresh=fresh)
     feeds.load(kb_months(findings))
     counts = {1: 0, 2: 0, 3: 0}
     for f in findings:
@@ -600,6 +762,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Add exploit data (KEV, EPSS, Exploit-DB, MSRC) to DefectDojo findings.")
     ap.add_argument("-c", "--config", default="/etc/enrich-dojo/enrich.json")
     ap.add_argument("--dry-run", action="store_true", help="show the result, change nothing in DefectDojo")
+    ap.add_argument("--fresh", action="store_true",
+                    help="download every list again, also those saved in the last %d hours" % FRESH_HOURS)
     ap.add_argument("--file", help="enrich this report (vulnagent or vulnagent-win JSON) instead of DefectDojo")
     ap.add_argument("-o", "--output", help="where to write the enriched copy of --file")
     ap.add_argument("-V", "--version", action="version", version="enrich-dojo " + VERSION)
@@ -609,8 +773,15 @@ def main(argv=None):
     cfg = load_config(args.config, required=not args.file)
     try:
         if args.file:
-            return run_file(cfg, args.file, args.output)
-        return run_dojo(cfg, args.dry_run)
+            return run_file(cfg, args.file, args.output, args.fresh)
+        folder = os.environ.get("STATE_DIRECTORY", "").split(":")[0]  # set by systemd
+        if not folder or args.dry_run:
+            return run_dojo(cfg, args.dry_run, args.fresh)
+
+        def stop(*_):
+            raise Stopped()
+        signal.signal(signal.SIGTERM, stop)
+        return run_service(cfg, args.fresh, State(folder))
     except FeedError as e:
         log("ERROR: %s", e)
         log("nothing was changed: without this list a finding could wrongly look unexploited")
@@ -618,6 +789,9 @@ def main(argv=None):
     except (RuntimeError, OSError) as e:
         log("ERROR: %s", e)
         return 2
+    except Stopped:
+        log("stopped before it was finished")
+        return 143
 
 
 if __name__ == "__main__":
