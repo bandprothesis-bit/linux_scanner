@@ -1,4 +1,4 @@
-"""Nineteen changes to DefectDojo's pages, for which it has no setting:
+"""Twenty changes to DefectDojo's pages, for which it has no setting:
 
 - "AI-Agents" in the Findings menu: the open findings with the tag ai-agent.
 - No "Finding Templates" in the Findings menu, and no Metrics menu. Their pages still open by their
@@ -37,6 +37,9 @@
   their vulnerabilities, for administrators and, if they allow it, for everybody. Its settings are
   in the Configuration menu. The pages are in vulnagent_ask.py, what the model can look up in
   vulnagent_lookups.py.
+- No way to delete a finding: no trash button above the lists, no "Delete" in the menus of the
+  findings, no "Delete" when findings are merged. KeepFindings refuses it as well, also in the API
+  and for administrators. Findings still go when somebody deletes their test, engagement or asset.
 
 They are made in memory each time DefectDojo starts, to the page templates of the version that
 is running, and Django finds them before DefectDojo's own. If a later version changes a page so
@@ -45,7 +48,7 @@ that there is no place for a change, that part stays as DefectDojo ships it.
 setup.sh loads this file from local_settings.py. DefectDojo's settings run it in their own
 scope, which is where TEMPLATES and INSTALLED_APPS come from. Django also imports it as a module:
 as an app, for rename_organizations(), and for machines(), critical_machines(), group_findings()
-and engagement_status().
+and engagement_status(), and for KeepFindings.
 """
 import os
 import re
@@ -350,6 +353,66 @@ def _endpoints_page(directory):
     return {name: page, "vulnagent/critical_machines.html": CRITICAL_MACHINES}
 
 
+def _finding_pages(directory):
+    """The pages with findings, without the ways to delete one. KeepFindings refuses what is left."""
+    entry = re.compile(r"""\{% if finding\|has_object_permission:"delete" %\}""")
+    button = re.compile(r"""^[ \t]*<button\b[^>]*>(?:(?!</button>).)*?\bdelete-bulk\b(?:(?!</button>).)*</button>[ \t]*\n""", re.M | re.S)
+    pages = {}
+    for name, bulk in (("dojo/findings_list_snippet.html", True), ("dojo/view_test.html", True), ("dojo/view_finding.html", False)):
+        try:
+            with open(os.path.join(directory, name), encoding="utf-8") as f:
+                page, entries = entry.subn("{% if False %}", f.read())
+        except OSError:
+            page, entries = "", 0
+        page, buttons = button.subn("", page)
+        if entries or buttons:
+            pages[name] = page
+        if not entries or (bulk and not buttons):
+            print(f"vulnagent_menu: can't hide every way to delete a finding in this DefectDojo's {name}", file=sys.stderr)
+    return pages
+
+
+class KeepFindings:
+    """Middleware: nobody deletes findings, one or many, on the pages or with the API."""
+
+    WHY = "Findings can't be deleted on this server. Close the finding instead, or mark it as a false positive."
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+        try:  # the choice between "Inactive" and "Delete" for the findings that were merged into another
+            from dojo.finding.ui.forms import MergeFindings  # noqa: PLC0415
+            action = MergeFindings.base_fields["finding_action"]
+            action.choices = [choice for choice in action.choices if choice[0] != "delete"]
+        except Exception as e:  # noqa: BLE001 - a later version changed this; deletes() still refuses it
+            print(f"vulnagent_menu: can't hide Delete when findings are merged: {e!r}", file=sys.stderr)
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+    @staticmethod
+    def deletes(request):
+        name = request.resolver_match.url_name
+        if request.method == "DELETE":
+            return name in {"finding-detail", "findings_detail"}  # API v2, API v3
+        if request.method != "POST":
+            return False
+        return (name == "delete_finding"
+                or (name in {"finding_bulk_update_all", "finding_bulk_update_all_product"}
+                    and bool(request.POST.get("delete_bulk_findings")))
+                or (name in {"merge_finding", "merge_finding_product"}
+                    and request.POST.get("finding_action") == "delete"))
+
+    def process_view(self, request, view, args, kwargs):
+        if not self.deletes(request):
+            return None
+        print(f"vulnagent_menu: refused to delete findings: {request.method} {request.path}", file=sys.stderr)
+        if request.method == "DELETE":
+            from django.http import JsonResponse  # noqa: PLC0415
+            return JsonResponse({"detail": self.WHY}, status=403)
+        from django.core.exceptions import PermissionDenied  # noqa: PLC0415
+        raise PermissionDenied(self.WHY)
+
+
 def _finding_groups_page(directory):
     """The page of Open, All and Closed Findings Groups, with our report in place of its list. The
     report includes that list, see GROUP_FINDINGS."""
@@ -542,6 +605,7 @@ def _add(templates, reports=None, mail=None, actions=None, ask=None):
         pages.update(_status_pages(templates[0]["DIRS"][0]))
         pages.update(_endpoints_page(templates[0]["DIRS"][0]))
         pages.update(_finding_groups_page(templates[0]["DIRS"][0]))
+        pages.update(_finding_pages(templates[0]["DIRS"][0]))
         options = templates[0]["OPTIONS"]
         loaders = options["loaders"]
         if loaders[0][0] == "django.template.loaders.cached.Loader":  # always, except in debug mode
@@ -564,6 +628,8 @@ if "TEMPLATES" in globals():
         EXTRA_URL_PATTERNS = [*globals().get("EXTRA_URL_PATTERNS", ()), *_pages.urls(globals().get("URL_PREFIX", ""))]
     if _mail_page:
         EMAIL_BACKEND = _mail_page.BACKEND
+    if "MIDDLEWARE" in globals():
+        MIDDLEWARE = [*MIDDLEWARE, "dojo.settings.vulnagent_menu.KeepFindings"]  # noqa: F821
     if "INSTALLED_APPS" in globals():
         INSTALLED_APPS = ("dojo.settings.vulnagent_menu", *INSTALLED_APPS)  # noqa: F821
 else:

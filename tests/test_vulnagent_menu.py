@@ -86,7 +86,22 @@ FINDING_GROUPS = """{% block content %}\n    {% include "dojo/finding_groups_lis
 ENDPOINTS = "<h3>{{ name }}</h3>\n            {% if locations %}\n<table>{% endif %}\n{% if locations %}x{% endif %}\n"
 
 
-def load(page, status=STATUS, endpoints=ENDPOINTS, finding_groups=FINDING_GROUPS):
+# as DefectDojo 3.5.200 has them, shortened: another button beside the bulk delete, and the menu of a finding
+BULK_DELETE = """{% if x|has_object_permission:"delete" %}
+    <button type="button"
+            title="{% trans 'Delete Findings' %}">
+        <a class="white-color delete-bulk" href="#">x</a>
+    </button>
+{% endif %}
+"""
+MERGE = """    <button type="button">\n        <a class="white-color merge" href="#">x</a>\n    </button>\n"""
+ENTRY = """{% if finding|has_object_permission:"delete" %}<form action="{% url 'delete_finding' finding.id %}"></form>{% endif %}\n"""
+GROUP_ENTRY = """{% if group|has_object_permission:"delete" %}<a>x</a>{% endif %}\n"""
+FINDING_PAGES = {"findings_list_snippet.html": MERGE + BULK_DELETE + ENTRY, "view_test.html": GROUP_ENTRY + MERGE + BULK_DELETE + ENTRY,
+                 "view_finding.html": ENTRY}
+
+
+def load(page, status=STATUS, endpoints=ENDPOINTS, finding_groups=FINDING_GROUPS, findings=FINDING_PAGES):
     """Run the file as DefectDojo's settings do; return the loaders and what it logged."""
     with tempfile.TemporaryDirectory() as d:
         if page is not None:
@@ -94,7 +109,7 @@ def load(page, status=STATUS, endpoints=ENDPOINTS, finding_groups=FINDING_GROUPS
                 f.write(page)
         os.mkdir(os.path.join(d, "dojo"))
         os.mkdir(os.path.join(d, "dojo", "url"))
-        for name, text in {**status, "url/list.html": endpoints, "finding_groups_list.html": finding_groups,
+        for name, text in {**status, **findings, "url/list.html": endpoints, "finding_groups_list.html": finding_groups,
                            "login.html": LOGIN, "report_cover_page.html": COVER}.items():
             with open(os.path.join(d, "dojo", name), "w", encoding="utf-8") as f:
                 f.write(text)
@@ -425,6 +440,59 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(self.status(27, type_="Interactive"), "In Progress")
         self.assertEqual(self.status(27, status="On Hold"), "On Hold")
         self.assertEqual(self.status(27, status="Completed"), "Completed")
+
+
+class KeepFindingsTest(unittest.TestCase):
+    def test_hides_every_way_to_delete_a_finding(self):
+        loaders, _, log = load("x")
+        for name, before in FINDING_PAGES.items():
+            page = loaders[0][1]["dojo/" + name]
+            self.assertNotIn("delete-bulk", page)
+            self.assertIn("{% if False %}<form", page)
+            self.assertNotIn('finding|has_object_permission:"delete"', page)
+            self.assertEqual(page.count(MERGE), before.count(MERGE))
+            self.assertEqual(page.count("{% if"), page.count("{% endif"))
+        self.assertIn(GROUP_ENTRY, loaders[0][1]["dojo/view_test.html"])  # a set of findings, not a finding
+        self.assertNotIn("to delete a finding", log)
+
+    def test_says_so_when_a_page_changed(self):
+        loaders, _, log = load("x", findings={**FINDING_PAGES, "view_test.html": ENTRY, "view_finding.html": "x"})
+        self.assertIn("{% if False %}", loaders[0][1]["dojo/view_test.html"])  # hides what it can
+        self.assertNotIn("dojo/view_finding.html", loaders[0][1])
+        self.assertIn("this DefectDojo's dojo/view_test.html", log)
+        self.assertIn("this DefectDojo's dojo/view_finding.html", log)
+
+    def test_middleware_comes_last(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            scope = runpy.run_path(MENU, init_globals={"TEMPLATES": [], "MIDDLEWARE": ["a", "b"]})
+        self.assertEqual(scope["MIDDLEWARE"], ["a", "b", "dojo.settings.vulnagent_menu.KeepFindings"])
+
+    def test_refuses_only_deleting_findings(self):
+        keep = runpy.run_path(MENU)["KeepFindings"]
+
+        def deletes(method, name, **post):
+            return keep.deletes(NS(method=method, resolver_match=NS(url_name=name), POST=post))
+        for refused in (("DELETE", "finding-detail"), ("DELETE", "findings_detail"), ("POST", "delete_finding")):
+            self.assertTrue(deletes(*refused), refused)
+        for name in ("finding_bulk_update_all", "finding_bulk_update_all_product"):
+            self.assertTrue(deletes("POST", name, delete_bulk_findings="1"))
+            self.assertFalse(deletes("POST", name, severity="Low"))
+        for name in ("merge_finding", "merge_finding_product"):
+            self.assertTrue(deletes("POST", name, finding_action="delete"))
+            self.assertFalse(deletes("POST", name, finding_action="inactive"))
+        for allowed in (("GET", "finding-detail"), ("PATCH", "finding-detail"), ("DELETE", "product-detail"), ("POST", "delete_product"),
+                        ("DELETE", "finding-notes"), ("POST", None)):
+            self.assertFalse(deletes(*allowed), allowed)
+
+    def test_takes_delete_off_the_merge_form(self):
+        action = NS(choices=[("", "Select an Action"), ("inactive", "Inactive"), ("delete", "Delete")])
+        forms = types.ModuleType("dojo.finding.ui.forms")
+        forms.MergeFindings = NS(base_fields={"finding_action": action})
+        keep = runpy.run_path(MENU)["KeepFindings"]
+        with mock.patch.dict(sys.modules, {**{n: types.ModuleType(n) for n in ("dojo", "dojo.finding", "dojo.finding.ui")},
+                                           "dojo.finding.ui.forms": forms}):
+            self.assertEqual(keep(lambda request: "page")("request"), "page")
+        self.assertEqual([c[0] for c in action.choices], ["", "inactive"])
 
 
 if __name__ == "__main__":
