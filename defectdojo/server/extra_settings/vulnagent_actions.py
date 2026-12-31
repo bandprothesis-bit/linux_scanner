@@ -303,6 +303,11 @@ def _answer(request, number=None):
     if product is None:
         return Response({"detail": "No machine with this name in the groups of this key."}, status=404)
     if number is None:
+        try:  # for the page Server Certificate
+            from dojo.settings import vulnagent_certificate  # noqa: PLC0415
+            vulnagent_certificate.seen(request, product.id)
+        except ImportError:
+            pass
         return Response({"action": take(product, *asked[1:])})
     if not report(product, int(number), *asked[1:]):
         return Response({"detail": "This machine has no such action running."}, status=409)

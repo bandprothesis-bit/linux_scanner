@@ -241,7 +241,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(processors, ["other", "dojo.settings.vulnagent_menu.machines",
                                       "dojo.settings.vulnagent_menu.critical_machines",
                                       "dojo.settings.vulnagent_menu.group_findings"])
-        self.assertEqual(re.sub(r".*no (SMTP settings|actions|Ask VulnAgent) added.*\n", "", log), "")  # they have tests of their own
+        self.assertEqual(re.sub(r".*no (SMTP settings|actions|Ask VulnAgent|Server Certificate) added.*\n", "", log), "")  # they have tests of their own
 
     def test_replaces_the_endpoints_menu_with_one_link(self):
         other = MENU_ENDPOINTS.replace("endpoint", "finding")  # the menus next to it stay
