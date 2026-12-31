@@ -139,11 +139,16 @@ install_cve_data() {
     [ -n "$etok" ] || { CVE_STATUS="not installed: could not create its DefectDojo user"; return 1; }
     site=$(printf '%s' "$DD_SITE_URL" | sed 's|/*$||')
     if [ "$DD_HTTPS" = true ]; then
-        if own_ca; then ca_args=(--ca ca/defectdojo-ca.crt)
+        # not 127.0.0.1: a certificate from the page Server Certificate is never used for "localhost"
+        local_url="https://localhost:$DD_TLS_PORT"
+        if own_ca; then
+            ca_args=(--ca ca/defectdojo-ca.crt)
+            # the job trusts only this CA, so it needs the address where its certificate is always used
+            if command -v curl >/dev/null \
+                && curl -sf --noproxy '*' --cacert ca/defectdojo-ca.crt -m 15 -o /dev/null "$local_url/login"; then site=$local_url; fi
         # the certificate was replaced since: stop trusting only the CA of setup.sh
         elif cmp -s ca/defectdojo-ca.crt /etc/enrich-dojo/ca.crt; then ca_args=(--no-ca)
         fi
-        local_url="https://127.0.0.1:$DD_TLS_PORT"
     else
         local_url="http://127.0.0.1:$DD_PORT"
     fi
@@ -309,7 +314,7 @@ PY
 # ---------------------------------------------------------------- menu
 # "AI-Agents" in the Findings menu, only "Active Engagements" in the Engagements menu, "Machines" on
 # the dashboard and no weekly activity there, "VulnAgent" in the browser tab, no text in the footer, and the date of the last scan as the status of the agents' engagements:
-# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, the SMTP settings in vulnagent_mail.py, the actions on machines in vulnagent_actions.py and Ask VulnAgent in vulnagent_ask.py and vulnagent_lookups.py, loaded by one line in local_settings.py. Your own settings in that file stay.
+# extra_settings/vulnagent_menu.py, which also adds the reports in vulnagent_reports.py, the SMTP settings in vulnagent_mail.py, the server certificate in vulnagent_certificate.py, the actions on machines in vulnagent_actions.py and Ask VulnAgent in vulnagent_ask.py and vulnagent_lookups.py, loaded by one line in local_settings.py. Your own settings in that file stay.
 apply_menu() {
     local f=extra_settings/local_settings.py
     [ -f extra_settings/vulnagent_menu.py ] || { echo "   AI-Agents and Machines not added: extra_settings/vulnagent_menu.py is missing here"; return 0; }
@@ -335,6 +340,12 @@ PY
         echo "   Configuration menu: SMTP Settings"
     else
         echo "   SMTP settings not added: extra_settings/vulnagent_mail.py is missing here"
+    fi
+    if [ -f extra_settings/vulnagent_certificate.py ]; then
+        chmod 644 extra_settings/vulnagent_certificate.py
+        echo "   Configuration menu: Server Certificate"
+    else
+        echo "   Server Certificate not added: extra_settings/vulnagent_certificate.py is missing here"
     fi
     if [ -f extra_settings/vulnagent_actions.py ]; then
         chmod 644 extra_settings/vulnagent_actions.py
@@ -509,8 +520,10 @@ if [ "$DD_HTTPS" = true ]; then
         rm -rf "$tmp"
         [ "$RENEW" -eq 1 ] && docker compose restart nginx >/dev/null 2>&1 || true
     fi
-    # the nginx container runs as uid 1001 (group 0): it must be able to read the key
-    chown "$NGINX_UID:0" certs/nginx.key certs/nginx.crt
+    # the nginx container runs as uid 1001 (group 0): it must be able to read the key, and to save a
+    # certificate from the page Server Certificate in certs/ (see nginx/start.sh)
+    chown "$NGINX_UID:0" certs certs/nginx.key certs/nginx.crt
+    chmod 755 nginx; chmod 644 nginx/start.sh
     chmod 640 certs/nginx.key; chmod 644 certs/nginx.crt
     openssl x509 -in certs/nginx.crt -noout -checkend 2592000 >/dev/null || echo "WARNING: certs/nginx.crt expires within 30 days: run ./setup.sh --renew-cert, or replace it"
     # ca/ is closed to everyone but root because of ca.key. The certificate itself is public:

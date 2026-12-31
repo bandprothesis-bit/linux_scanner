@@ -33,6 +33,8 @@
   Builder. The reports themselves are in vulnagent_reports.py.
 - "SMTP Settings" in the Configuration menu, below System Settings, for administrators: the mail
   server for the notifications. The page and the mail connection are in vulnagent_mail.py.
+- "Server Certificate" in the Configuration menu, for administrators: use a certificate of your own.
+  And a line on their dashboard when it ends soon. In vulnagent_certificate.py.
 - "Actions" among the tabs of each machine, for administrators: ask its agent to scan, update,
   restart or check the hardening. The page and what the agents ask for are in vulnagent_actions.py.
 - "Ask VulnAgent" in the main menu, below Dashboard: questions to an AI model about the machines and
@@ -513,7 +515,17 @@ def _ask():
         return None
 
 
-def _add(templates, reports=None, mail=None, actions=None, ask=None):
+def _certificate():
+    """vulnagent_certificate.py, or None: without it the certificate is changed on the server only."""
+    try:
+        from dojo.settings import vulnagent_certificate  # noqa: PLC0415
+        return vulnagent_certificate
+    except ImportError as e:
+        print(f"vulnagent_menu: no Server Certificate added: {e!r}", file=sys.stderr)
+        return None
+
+
+def _add(templates, reports=None, mail=None, actions=None, ask=None, certificate=None):
     # the link is a copy of the one to "Risk Accepted Findings", so it looks the same
     beside = re.compile(
         r"""^([ \t]*)<a href="\{% url 'accepted_findings' %\}"([^>\n]*)>[^\n]*</a>[ \t]*\n""", re.M)
@@ -587,6 +599,13 @@ def _add(templates, reports=None, mail=None, actions=None, ask=None):
             if not found:
                 print("vulnagent_menu: no place for the SMTP settings in this DefectDojo's Configuration menu", file=sys.stderr)
             pages.update(mail.PAGES)
+        if certificate:
+            # right after System Settings, so above the SMTP settings that were added there before
+            page, found = system_settings.subn(lambda m: m[0] + certificate.menu(m[1], m[2]), page, count=1)
+            if not found:
+                print("vulnagent_menu: no place for Server Certificate in this DefectDojo's Configuration menu", file=sys.stderr)
+            pages.update(certificate.PAGES)
+            pages["dojo/dashboard.html"] += certificate.DASHBOARD  # says when it expires soon
         if actions:
             page, found = components.subn(lambda m: actions.tab(m[1]) + m[0], page, count=1)
             if not found:
@@ -619,6 +638,8 @@ def _add(templates, reports=None, mail=None, actions=None, ask=None):
         options["context_processors"].append("dojo.settings.vulnagent_menu.machines")
         options["context_processors"].append("dojo.settings.vulnagent_menu.critical_machines")
         options["context_processors"].append("dojo.settings.vulnagent_menu.group_findings")
+        if certificate:
+            options["context_processors"].append("dojo.settings.vulnagent_certificate.context")
         if ask:
             options["context_processors"].append("dojo.settings.vulnagent_ask.context")
         options.setdefault("builtins", []).append("dojo.settings.vulnagent_menu")  # for the filter
@@ -628,14 +649,19 @@ def _add(templates, reports=None, mail=None, actions=None, ask=None):
 
 
 if "TEMPLATES" in globals():
-    _report_pages, _mail_page, _action_pages, _ask_pages = _reports(), _mail(globals().get("EMAIL_BACKEND")), _actions(), _ask()
-    _add(TEMPLATES, _report_pages, _mail_page, _action_pages, _ask_pages)  # noqa: F821
-    for _pages in filter(None, (_report_pages, _mail_page, _action_pages, _ask_pages)):
+    _report_pages, _mail_page, _action_pages, _ask_pages, _certificate_page = (
+        _reports(), _mail(globals().get("EMAIL_BACKEND")), _actions(), _ask(), _certificate())
+    _add(TEMPLATES, _report_pages, _mail_page, _action_pages, _ask_pages, _certificate_page)  # noqa: F821
+    for _pages in filter(None, (_report_pages, _mail_page, _action_pages, _ask_pages, _certificate_page)):
         EXTRA_URL_PATTERNS = [*globals().get("EXTRA_URL_PATTERNS", ()), *_pages.urls(globals().get("URL_PREFIX", ""))]
     if _mail_page:
         EMAIL_BACKEND = _mail_page.BACKEND
     if "MIDDLEWARE" in globals():
         MIDDLEWARE = [*MIDDLEWARE, "dojo.settings.vulnagent_menu.KeepFindings"]  # noqa: F821
+        if _certificate_page:
+            MIDDLEWARE += ["dojo.settings.vulnagent_certificate.Uploads"]
+    if _certificate_page and "ALLOWED_HOSTS" in globals():
+        ALLOWED_HOSTS = _certificate_page.Hosts(ALLOWED_HOSTS)  # noqa: F821
     if "INSTALLED_APPS" in globals():
         INSTALLED_APPS = ("dojo.settings.vulnagent_menu", *INSTALLED_APPS)  # noqa: F821
 else:

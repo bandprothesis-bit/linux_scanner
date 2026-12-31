@@ -4,7 +4,7 @@ A ready-to-run DefectDojo for the Linux and Windows agents: one folder, one comm
 
 - **Pinned version:** DefectDojo 3.5.200, with the PostgreSQL 18 and Valkey images that release uses. Upgrades happen when you change `DD_VERSION`.
 - **No default passwords:** `setup.sh` writes random secrets to `.env`. Compose refuses to start without them; DefectDojo's own file falls back to secrets that are public.
-- **HTTPS out of the box:** a certificate from a local CA that `setup.sh` creates, or your own certificate. Port 8080 redirects to 8443.
+- **HTTPS out of the box:** a certificate from a local CA that `setup.sh` creates, and your own certificate if you add one (see [Your own certificate](#your-own-certificate)). Port 8080 redirects to 8443.
 - **API user for the agents:** `vulnagent`, which can upload into the groups (organizations) *Linux servers*, *Windows servers* and *Windows endpoints* and creates one asset per machine there. Its API key is printed at the end.
 - **CVE data on every finding:** a daily job marks which vulnerabilities attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft (see [CVE data](#cve-data)).
 - **Images from Docker Hub.** DefectDojo's file pulls through `registry.defectdojo.com`, which logs each pull with your IP address for DefectDojo's sales contact.
@@ -117,7 +117,8 @@ Run these in the folder, as root.
 | Print the agents' API key again | `./setup.sh --agent-token` |
 | Let the agents upload into another organization | `./setup.sh --organization "Site B servers"` (created if missing) |
 | Replace the agents' API key | `./setup.sh --new-agent-token` (the old one stops working) |
-| New server certificate (it lasts 825 days) | `./setup.sh --renew-cert` |
+| New server certificate from the local CA (it lasts 825 days) | `./setup.sh --renew-cert` |
+| Use your own certificate, or renew it | *Configuration → Server Certificate* in DefectDojo (see [Your own certificate](#your-own-certificate)) |
 | Set up Ask VulnAgent | *Configuration → Ask VulnAgent* in DefectDojo, or `./ask.sh` (see [Ask VulnAgent](#ask-vulnagent)) |
 | Set up emails, or send a test email | *Configuration → SMTP Settings* in DefectDojo, or `./email.sh`, `./email.sh --test` (see [Email notifications](#email-notifications)) |
 | Apply a new logo from `branding/` | `./setup.sh --branding` |
@@ -330,7 +331,7 @@ The *Status* of the agents' engagements shows the date of the last scan, for exa
 
 The reports count like *Vulnerable Endpoints*: hardening findings, accepted risks and false positives are left out, and Critical and High per machine are the same numbers. Unlike that page, a machine also counts as high-risk when its only urgent vulnerability is a Medium or Low one that is known to be exploited. The end of each report says how it counts and how many findings it leaves out. The risk of a machine is the severity of its worst open vulnerability, and Critical if one of them is known to be exploited; that comes from the daily CVE job, and the report says so when the job has not run. Machines that were not scanned in the last 7 days are named at the top. Each user gets a report on their own machines only, so sign in with an account that sees all of a customer's machines, and only those, before you make a report for that customer. A saved PDF holds no links to this server. The numbers for these limits are at the top of `extra_settings/vulnagent_reports.py`.
 
-*Configuration → SMTP Settings* is described under [Email notifications](#email-notifications), *Ask VulnAgent* in the menu and in *Configuration* under [Ask VulnAgent](#ask-vulnagent).
+*Configuration → SMTP Settings* is described under [Email notifications](#email-notifications), *Server Certificate* under [Your own certificate](#your-own-certificate), *Ask VulnAgent* in the menu and in *Configuration* under [Ask VulnAgent](#ask-vulnagent).
 
 *Findings → AI-Agents* is added by `setup.sh` as well: it lists the open findings with the tag `ai-agent`. So is *Machines* on the dashboard: the number of assets that the signed-in user may see. The dashboard no longer has the panel *Weekly activity, displayed by day, of findings you reported*. The browser tab says *VulnAgent* instead of *DefectDojo*, on the login page too. `setup.sh` also removes the text at the bottom of every page (version, documentation link, license and copyright lines) and leaves the logo there; the version is `DD_VERSION` in `.env`, and DefectDojo's license is in [its repository](https://github.com/DefectDojo/django-DefectDojo/blob/master/LICENSE.md). The *Engagements* menu keeps only *Active Engagements*; the other pages still open by their address, for example `/engagement/all`, `/test_type` or `/dev_env`. *Finding Templates* and the whole *Metrics* menu are hidden in the same way: their pages still open at `/template` and `/metrics?date=5&view=dashboard`, and each asset keeps its own *Metrics* tab. So are *Tool Type* and *Tool Configuration* in the *Configuration* menu (`/tool_type`, `/tool_config`): they connect DefectDojo to other products such as SonarQube, the agents don't use them, and DefectDojo 3.6 removes them. *Note Types* and *CI/CD Infrastructure* are hidden from that menu too (`/note_type`, `/cicd_infrastructure`), because the agents fill neither list. And so is *Add Asset* in the *Assets* menu, because the agents make their own assets; to add one by hand, use the wrench button on *All Assets*. To undo all of these, put a `#` before the `_include(...)` line in `extra_settings/local_settings.py`, then run `sudo ./setup.sh`. They are applied again to each DefectDojo version at start, so an upgrade needs nothing extra.
 
@@ -340,21 +341,26 @@ The links are only hidden: the support page still opens if someone types its add
 
 ## Your own certificate
 
-Put the certificate (with its intermediate certificates after it) in `certs/nginx.crt` and the key in `certs/nginx.key`, before the first `setup.sh` or later. Then make both readable by the web container and restart it:
+As an administrator (superuser), open *Configuration → Server Certificate* with `https://` and upload:
 
-```bash
-sudo chown 1001:0 certs/nginx.*
-```
+- a `.pfx` or `.p12` file with its password, or
+- the certificate (`.crt`, `.cer`, `.pem`), its private key, and the intermediate certificates if they came in a file of their own.
 
-```bash
-sudo chmod 640 certs/nginx.key && sudo docker compose restart nginx
-```
+It is checked first: that the key belongs to it, its dates, names and purpose, and that no intermediate certificate is missing. DefectDojo then connects to its own web server, and goes back to the certificate from before if that doesn't answer with the new one. There is no restart, and the names in the certificate need no change in `.env` to work.
 
-`setup.sh` never overwrites a certificate it didn't create. The certificate must contain the name in `DD_HOSTNAME`. Then run `sudo ./setup.sh` once, so that the CVE data job accepts it. If a company CA issued the certificate, tell the job which one:
+**Agents that are installed keep reporting.** The certificate that `setup.sh` made stays in use for every address that yours doesn't contain. Agents that connect to `https://<ip-address>:8443` see no difference when you add a certificate for `dojo.example.com`. The page lists the address that each machine used, and refuses a certificate that may cut machines off until you confirm it:
 
-```bash
-sudo sh enrich/install-enrich.sh --ca company-ca.crt
-```
+- The machine uses a name in your certificate, and no public CA made it. It has to trust your company's CA first, for example with Group Policy (see [Connect the agents](#connect-the-agents)).
+- A Linux machine uses a name in your certificate, and its `/etc/vulnagent/defectdojo.json` names a `ca_file`. Remove that setting, or point it to the new CA.
+- Your certificate contains an IP address. It is then used for every IP address, because a client that connects to one doesn't say which.
+
+Windows machines without internet access may not know every public CA. Machines that haven't reported since this page exists are not in the list, so check them yourself.
+
+New agents can use the name in your certificate, for example `https://dojo.example.com:8443`. With a public CA, they need no CA file. The name has to point to this server in your DNS. Links in emails and reports keep the address in `DD_SITE_URL`.
+
+*Stop using your certificate* and *Go back to the previous certificate* undo a change. On the dashboard, administrators see a warning 30 days before your certificate ends. Renew it on the same page in time: machines that use it stop reporting on that day. Public CAs issue certificates for 200 days at most, and [for 100 days from March 15, 2027](https://cabforum.org/2025/04/11/ballot-sc081v3-introduce-schedule-of-reducing-validity-and-data-reuse-periods/).
+
+Servers where `certs/nginx.crt` and `certs/nginx.key` were replaced by hand keep working: `setup.sh` never overwrites a certificate it didn't create. If a company CA issued that one, tell the CVE data job which: `sudo sh enrich/install-enrich.sh --ca company-ca.crt`.
 
 ## Server without internet access
 
@@ -403,6 +409,7 @@ Python settings that have no variable go into `extra_settings/` (see the README 
 - **Docker bypasses the host firewall.** Ports that Docker publishes are not blocked by `ufw` or firewalld rules. To limit who can reach DefectDojo, use the network's firewall, a cloud security group, rules in iptables' `DOCKER-USER` chain, or `DD_BIND_ADDRESS`.
 - **Rights of the `vulnagent` user.** It is an ordinary user without staff rights. It can see, add and change assets, engagements and findings in the organizations it belongs to, but not delete them, and it has no access to other organizations. If a machine with the key is lost, replace the key with `./setup.sh --new-agent-token`: the old key stops working at once. Then update the agents with the new one.
 - **The mail password** can be used, but not read, by administrators (superusers) of DefectDojo: only they can open *SMTP Settings*, and the page never shows the password. The certificate of the mail server is always checked. The change is logged with the user's name, without the password: `docker compose logs uwsgi | grep vulnagent_mail`.
+- **The private key of your own certificate** can be replaced, but not read, by administrators. It is not written to the disk of the DefectDojo container, which hands it to the web container through a folder in memory and can't read `certs/`. There it is a file like the key that `setup.sh` made, and `backup.sh` saves both. Changes are logged with the user's name: `docker compose logs uwsgi | grep vulnagent_certificate`.
 - **The key of the AI service** is kept like the mail password: administrators can use or replace it, but not read it. What Ask VulnAgent can do and what it sends is under [Ask VulnAgent](#ask-vulnagent).
 - **The admin password** printed by `setup.sh` is also in `.env`. Change it after the first login. The one in `.env` is only used on the very first start.
 - **Changing the registry.** `DD_IMAGE_REGISTRY=registry.defectdojo.com` pulls through DefectDojo's registry instead. It avoids Docker Hub's rate limits, but logs your pulls.

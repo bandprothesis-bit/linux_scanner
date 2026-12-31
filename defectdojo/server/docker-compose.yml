@@ -4,8 +4,8 @@
 #   * pinned image versions (DD_VERSION in .env), pulled from Docker Hub
 #   * no default secrets: setup.sh writes random ones to .env, and Compose refuses
 #     to start without them
-#   * HTTPS on 8443 with the certificate in ./certs (setup.sh creates one, or use
-#     your own); 8080 redirects to it. DD_HTTPS=false serves plain HTTP on 8080.
+#   * HTTPS on 8443 with the certificate in ./certs (setup.sh creates one; add your
+#     own on the page Server Certificate); 8080 redirects to it. DD_HTTPS=false serves plain HTTP on 8080.
 #   * health checks for PostgreSQL and Valkey, restart after reboot, log rotation
 #   * no Pro promotions; your own logo from branding/ (setup.sh writes
 #     docker-compose.override.yml for it)
@@ -75,12 +75,18 @@ services:
       NGINX_METRICS_ENABLED: "false"
       DD_UWSGI_HOST: "uwsgi"
       DD_UWSGI_PORT: "3031"
+    # starts the image's own entrypoint, after preparing for a certificate of your own (see there)
+    entrypoint: ['/bin/sh', '/vulnagent/start.sh']
     volumes:
       - media:/usr/share/nginx/html/media
       - type: bind
         source: ./certs
         target: /etc/nginx/ssl
+      - type: bind
+        source: ./nginx
+        target: /vulnagent
         read_only: true
+      - certificate:/run/vulnagent-certificate
     ports:
       - "${DD_BIND_ADDRESS:-0.0.0.0}:${DD_PORT:-8080}:8080"
       - "${DD_BIND_ADDRESS:-0.0.0.0}:${DD_TLS_PORT:-8443}:8443"
@@ -97,6 +103,7 @@ services:
         target: /app/docker/extra_settings
         read_only: true
       - media:/app/media
+      - certificate:/run/vulnagent-certificate
 
   celerybeat:
     <<: *django
@@ -170,3 +177,10 @@ volumes:
   postgres_data: {}
   media: {}
   valkey_data: {}
+  # in memory, never on the disk: how the page Server Certificate hands a new certificate and its key
+  # to nginx, which deletes them there. Both containers run as the user 1001.
+  certificate:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=0700,uid=1001"
