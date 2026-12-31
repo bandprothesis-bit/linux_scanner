@@ -2,5 +2,5 @@
 <WixLocalization Culture="en-US" xmlns="http://wixtoolset.org/schemas/v4/wxl">
   <String Id="MaintenanceTypeDlgChangeText" Value="Change the server, the group or the API key." />
   <String Id="MaintenanceTypeDlgRepairText" Value="Put back missing or changed files and scheduled tasks. Keeps the settings." />
-  <String Id="MaintenanceTypeDlgRemoveText" Value="Remove Veltrix from this computer. Logs and reports stay." />
+  <String Id="MaintenanceTypeDlgRemoveText" Value="Remove VulnAgent from this computer. Logs and reports stay." />
 </WixLocalization>

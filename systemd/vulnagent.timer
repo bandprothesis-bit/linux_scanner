@@ -1,5 +1,5 @@
 [Unit]
-Description=Run the Veltrix scan daily
+Description=Run the VulnAgent scan daily
 
 [Timer]
 OnCalendar=*-*-* 03:30:00

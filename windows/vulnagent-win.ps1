@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Veltrix agent (vulnagent for Windows): finds missing Windows security updates, end-of-life
+    vulnagent for Windows: finds missing Windows security updates, end-of-life
     Windows versions, outdated runtimes and applications, and the AI agents on
     the machine and the risks they bring, and sends them to DefectDojo.
 
@@ -131,7 +131,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.4.0'
+$VERSION = '1.4.1'
 $SCAN_TYPE = 'Generic Findings Import'
 $EOL_API = 'https://endoflife.date/api/'
 $OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
@@ -1414,13 +1414,13 @@ function ConvertTo-HtmlReport($Report, $Doc) {
     $all = @($Doc.findings | Sort-Object { $SeverityOrder[$_.severity] }, { $_.title })
     $out = New-Object Collections.Generic.List[string]
     $out.Add('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="X-UA-Compatible" content="IE=edge">')
-    $out.Add('<meta name="viewport" content="width=device-width,initial-scale=1"><title>Veltrix - ' + (Format-Html $hi.host) + '</title>')
+    $out.Add('<meta name="viewport" content="width=device-width,initial-scale=1"><title>VulnAgent - ' + (Format-Html $hi.host) + '</title>')
     $out.Add('<style>' + $HtmlStyle + '</style></head><body>')
     $out.Add('<h1>Security report &ndash; ' + (Format-Html $hi.host) + '</h1>')
     $meta = @(("$($hi.os) $($hi.version).$($hi.ubr)" + $(if ($hi.release) { " ($($hi.release))" } else { '' })),
               "generated $(([string]$Report.generated).Replace('T', ' '))")
     if ($hi.last_boot) { $meta += "last restart $(([string]$hi.last_boot).Replace('T', ' '))" }
-    $meta += ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'Veltrix')
+    $meta += ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'VulnAgent')
     if ($DryRun) { $meta += 'dry run: not sent to DefectDojo' }
     $out.Add('<div class="mut">' + (($meta | ForEach-Object { Format-Html $_ }) -join ' &middot; ') + '</div>')
 
@@ -1765,7 +1765,7 @@ function Get-LastBoot { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
 
 # {state, message}: "running" while the restart is still to come
 function Invoke-ActionRestart {
-    $out = @(& shutdown.exe /r /t $RestartSeconds /d p:0:0 /c 'Veltrix: an administrator asked for a restart in DefectDojo. Save your work now.' 2>&1 | ForEach-Object { "$_" })
+    $out = @(& shutdown.exe /r /t $RestartSeconds /d p:0:0 /c 'VulnAgent: an administrator asked for a restart in DefectDojo. Save your work now.' 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ state = 'failed'; message = "Windows refused the restart: $($out -join ' ')".Trim() } }
     [pscustomobject]@{ state = 'running'; message = "Restarts at $((Get-Date).AddSeconds($RestartSeconds).ToString('HH:mm')) (the computer's own time)." }
 }
@@ -2821,7 +2821,7 @@ function ConvertTo-AiHtmlReport($Report, $Doc) {
     $out.Add('<style>' + $HtmlStyle + '</style></head><body>')
     $out.Add('<h1>AI agents &ndash; ' + (Format-Html $hi.host) + '</h1>')
     $meta = @(("$($hi.os) $($hi.version).$($hi.ubr)"), "generated $(([string]$Report.generated).Replace('T', ' '))",
-              "$($Report.summary.user_profiles) user profiles checked", ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'Veltrix'))
+              "$($Report.summary.user_profiles) user profiles checked", ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'VulnAgent'))
     if ($DryRun) { $meta += 'dry run: not sent to DefectDojo' }
     $out.Add('<div class="mut">' + (($meta | ForEach-Object { Format-Html $_ }) -join ' &middot; ') + '</div>')
     if ($Report.errors) {
@@ -3092,7 +3092,7 @@ function Invoke-VulnScan($cfg, $hi) {
 
         if ($patch -and $patch.reboot_required -and $cfg.reboot_after_updates) {
             Write-Log 'restarting in 10 minutes to finish installing updates'
-            & shutdown.exe /r /t 600 /d p:2:17 /c 'Veltrix: restarting to finish installing Windows updates' | Out-Null
+            & shutdown.exe /r /t 600 /d p:2:17 /c 'VulnAgent: restarting to finish installing Windows updates' | Out-Null
         } elseif ($patch -and $patch.reboot_required) {
             Write-Log 'RESTART NEEDED to finish installing the updates (not restarting automatically)'
         }

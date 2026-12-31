@@ -1,6 +1,6 @@
 # The logo
 
-DefectDojo shows the Veltrix logo from [default/](default/). To show your own instead, put
+DefectDojo shows the VulnAgent logo from [default/](default/). To show your own instead, put
 your files here (next to this README, not in `default/`), then run `sudo ./setup.sh --branding` (or a full `sudo ./setup.sh`).
 Reload DefectDojo with Ctrl+F5 afterwards, because browsers keep logos in their cache. They keep the
 tab icon longest: if yours doesn't show, open DefectDojo in a private window to check it.
@@ -11,7 +11,7 @@ tab icon longest: if yours doesn't show, open DefectDojo in a private window to 
 | `symbol.svg` or `symbol.png` | the small square logo in the footer of every page | 40 pixels high |
 | `favicon.svg` or `favicon.png` | the icon in the browser tab | 16 to 32 pixels |
 
-Each file is optional: for what is missing, the Veltrix one is used. To get DefectDojo's own
+Each file is optional: for what is missing, the VulnAgent one is used. To get DefectDojo's own
 back, set `BRANDING_VULNAGENT=false` in `.env` and run `sudo ./setup.sh --branding`. Add
 `logo.png` even if you have a `logo.svg`, or the cover page of reports keeps DefectDojo's logo.
 Apart from that page, DefectDojo loads only SVG files, so `setup.sh` wraps a PNG into an SVG of the same size. For an SVG, check that its
@@ -33,17 +33,18 @@ menu: the support page still opens if someone types its address.
 Everything in this folder except this README and `default/` stays out of git, and `backup.sh`
 saves it.
 
-## The Veltrix logo
+## The VulnAgent logo
 
-A shield (protection) with a V for Veltrix, whose right arm makes it a check mark as well:
+A shield (protection) with a V for VulnAgent, whose right arm makes it a check mark as well:
 scanned and patched. The lettering is Inter Display Bold, drawn as shapes, so no font is needed.
 
 | Color | Where |
 |---|---|
-| `#14213D` | shield and name |
+| `#14213D` | shield and *Vuln* |
+| `#0A7F6D` | *Agent* |
 | `#2DD4B4` | right arm of the V |
 
-The pages load the logo and the tab icon with `?v=veltrix` in the address, so that browsers don't show an
+The pages load the logo and the tab icon with `?v=vulnagent` in the address, so that browsers don't show an
 old one from their cache. After a change of the files in `default/`, change that value too: `IMAGES` in
 `extra_settings/vulnagent_menu.py`, and the two places in `vulnagent_reports.py`.
 

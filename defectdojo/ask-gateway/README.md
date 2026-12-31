@@ -1,6 +1,6 @@
-# The AI service of Ask Veltrix
+# The AI service of Ask VulnAgent
 
-*Ask Veltrix* is a page in DefectDojo where administrators ask questions about their machines and vulnerabilities ([server/README.md](../server/README.md#ask-veltrix)). The answers come from a Claude model in your Azure. This folder makes that model and one gateway in front of it, for the DefectDojo servers of all your customers.
+*Ask VulnAgent* is a page in DefectDojo where administrators ask questions about their machines and vulnerabilities ([server/README.md](../server/README.md#ask-vulnagent)). The answers come from a Claude model in your Azure. This folder makes that model and one gateway in front of it, for the DefectDojo servers of all your customers.
 
 ```
 customer A's DefectDojo ──key A──┐
@@ -11,7 +11,7 @@ customer C's DefectDojo ──key C──┘         (your Azure: key, budget an
 - Each customer's server has **its own key**. You can replace or remove one without touching the others.
 - Each key has **a budget for each month**. When it is used up, that customer's page says so, and the others go on.
 - No server has a key of the model. There is none: the gateway uses the model with its own identity in Azure.
-- The servers ask for the model `ask-veltrix`. To move all customers to another model, change it here once.
+- The servers ask for the model `ask-vulnagent`. To move all customers to another model, change it here once.
 - The gateway looks nothing up in DefectDojo, and customers' servers never reach each other through it.
 
 ## What you need
@@ -75,9 +75,11 @@ Repeat steps 4 and 5 for each customer. The server must be allowed out to that a
 | Allow more tokens each minute | `./gateway.sh setup --capacity 400` |
 | Use another model for all customers | `./gateway.sh setup --model NAME --model-version 2` |
 | See who used how much | Azure portal, Application Insights `YOUR-NAME-usage` |
-| See the questions themselves | only on the customer's own server: *Configuration → Ask Veltrix → All questions and answers* |
+| See the questions themselves | only on the customer's own server: *Configuration → Ask VulnAgent → All questions and answers* |
 
 The script remembers its settings in `gateway.env`. The customers and budgets are in Azure, so you can also run it from another computer: run `setup` with the same values there first.
+
+**A gateway made in December 2026** has the model under the name `ask-veltrix`. Run `./gateway.sh setup` once more: it adds the name `ask-vulnagent` with the same customers and budgets. Then run `sudo /opt/defectdojo/ask.sh --model ask-vulnagent` on each server, with its address and key. Until then the server goes on with the old name and the budget it had.
 
 ## What it costs
 
@@ -103,7 +105,7 @@ A key opens the whole gateway, not only this model. So use this gateway for noth
 ## Files
 
 - `main.bicep`: the model, the gateway and the place for the usage figures.
-- `customers.bicep`: the budgets, the limit of requests each minute, and the name `ask-veltrix`.
+- `customers.bicep`: the budgets, the limit of requests each minute, and the name `ask-vulnagent`.
 - `gateway.sh`: deploys both, and makes and removes the keys. `keys/` and `gateway.env` stay on your computer.
 
 The templates are checked with Microsoft's Bicep compiler and the script against a stand-in for Azure. They have not run in a real subscription yet.

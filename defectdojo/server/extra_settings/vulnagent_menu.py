@@ -14,7 +14,7 @@
 - "Groups" instead of "Organizations" in the menu and on the pages. The API keeps its names.
 - "Machines" on the dashboard: how many assets the signed-in user may see.
 - No "Weekly activity, displayed by day, of findings you reported" on the dashboard.
-- "Veltrix" instead of "DefectDojo" as the name in the browser tab, on every page including the
+- "VulnAgent" instead of "DefectDojo" as the name in the browser tab, on every page including the
   login page, and a new address for the tab's icon, so that browsers load the icon that setup.sh
   put there instead of the one they remember.
 - No text at the bottom of the pages (version, documentation, license and copyright lines), only
@@ -33,7 +33,7 @@
   server for the notifications. The page and the mail connection are in vulnagent_mail.py.
 - "Actions" among the tabs of each machine, for administrators: ask its agent to scan, update,
   restart or check the hardening. The page and what the agents ask for are in vulnagent_actions.py.
-- "Ask Veltrix" in the main menu, below Dashboard: questions to an AI model about the machines and
+- "Ask VulnAgent" in the main menu, below Dashboard: questions to an AI model about the machines and
   their vulnerabilities, for administrators and, if they allow it, for everybody. Its settings are
   in the Configuration menu. The pages are in vulnagent_ask.py, what the model can look up in
   vulnagent_lookups.py.
@@ -366,8 +366,8 @@ def _finding_groups_page(directory):
     return {name: page, "vulnagent/group_findings.html": GROUP_FINDINGS}
 
 
-TAB_NAME = "Veltrix"
-IMAGES = "veltrix"  # part of the address of the logo and the tab icon: give it a new value when they change
+TAB_NAME = "VulnAgent"
+IMAGES = "vulnagent"  # part of the address of the logo and the tab icon: give it a new value when they change
 
 
 def _browser_tab(page):
@@ -439,12 +439,12 @@ def _actions():
 
 
 def _ask():
-    """vulnagent_ask.py, or None: without it there is no Ask Veltrix."""
+    """vulnagent_ask.py, or None: without it there is no Ask VulnAgent."""
     try:
         from dojo.settings import vulnagent_ask, vulnagent_lookups  # noqa: F401, PLC0415
         return vulnagent_ask
     except ImportError as e:
-        print(f"vulnagent_menu: no Ask Veltrix added: {e!r}", file=sys.stderr)
+        print(f"vulnagent_menu: no Ask VulnAgent added: {e!r}", file=sys.stderr)
         return None
 
 
@@ -526,10 +526,10 @@ def _add(templates, reports=None, mail=None, actions=None, ask=None):
         if ask:
             page, found = dashboard.subn(lambda m: m[0] + ask.entry(m[1]), page, count=1)
             if not found:
-                print("vulnagent_menu: no place for Ask Veltrix in this DefectDojo's menu", file=sys.stderr)
+                print("vulnagent_menu: no place for Ask VulnAgent in this DefectDojo's menu", file=sys.stderr)
             page, found = system_settings.subn(lambda m: m[0] + ask.menu(m[1], m[2]), page, count=1)
             if not found:
-                print("vulnagent_menu: no place for Ask Veltrix in this DefectDojo's Configuration menu", file=sys.stderr)
+                print("vulnagent_menu: no place for Ask VulnAgent in this DefectDojo's Configuration menu", file=sys.stderr)
             pages.update(ask.PAGES)
         with_text = page
         page = footer.sub(lambda m: text.sub("", m[0]), page, count=1)

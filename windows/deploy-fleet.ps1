@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Install the Veltrix agent on many Windows machines at once over PowerShell remoting.
+    Install VulnAgent on many Windows machines at once over PowerShell remoting.
 
 .DESCRIPTION
     Run from an admin workstation or jump host, in this folder, as a user who

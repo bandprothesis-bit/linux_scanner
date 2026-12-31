@@ -3,7 +3,7 @@
   <PropertyGroup>
     <InstallerPlatform>x64</InstallerPlatform>
     <Platform>x64</Platform>
-    <OutputName Condition="'$(OutputName)' == ''">veltrix</OutputName>
+    <OutputName Condition="'$(OutputName)' == ''">vulnagent</OutputName>
     <OutputType>Package</OutputType>
     <DebugType>none</DebugType>
     <!-- the agent's own version -->

@@ -1,4 +1,4 @@
-# DefectDojo for Veltrix: a production setup of DefectDojo's own Docker Compose file.
+# DefectDojo for VulnAgent: a production setup of DefectDojo's own Docker Compose file.
 #
 # Differences from upstream's docker-compose.yml (which is meant for evaluation):
 #   * pinned image versions (DD_VERSION in .env), pulled from Docker Hub

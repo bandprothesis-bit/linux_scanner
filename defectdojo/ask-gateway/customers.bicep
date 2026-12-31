@@ -4,7 +4,7 @@
 @description('Name of the gateway')
 param name string
 
-@description('The model behind "ask-veltrix", as it is registered in the gateway')
+@description('The model behind "ask-vulnagent", as it is registered in the gateway')
 param provider string
 param model string
 
@@ -20,12 +20,12 @@ resource gateway 'Microsoft.ApiManagement/aigateways@2026-11-01' existing = {
   resource workspace 'workspaces' existing = {
     name: 'default'
 
-    // The servers ask for "ask-veltrix", so another model can be put behind it here, for all of them at once
+    // The servers ask for "ask-vulnagent", so another model can be put behind it here, for all of them at once
     resource alias 'aliases' = {
-      name: 'ask-veltrix'
+      name: 'ask-vulnagent'
       properties: {
-        aliasName: 'ask-veltrix'
-        description: 'The model of Ask Veltrix'
+        aliasName: 'ask-vulnagent'
+        description: 'The model of Ask VulnAgent'
         backendModels: [
           { resourceId: resourceId('Microsoft.ApiManagement/aigateways/workspaces/modelProviders/models', name, 'default', provider, model) }
         ]

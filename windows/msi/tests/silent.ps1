@@ -28,7 +28,7 @@ try {
     # a file in the place of the folder: install.ps1 fails after the files and the authority are in place
     New-Item -ItemType File -Path $DataDir | Out-Null
     $rc = Invoke-Msi 'failing' "/i `"$Msi`" SERVER=127.0.0.1 GROUP=`"Windows 11`" APIKEY=$Key CACERT=`"$Work\defectdojo-ca.crt`""
-    Check 'a failed installation ends with an error' ($rc -eq 1603 -and (Get-LogText) -match 'Veltrix could not be set up')
+    Check 'a failed installation ends with an error' ($rc -eq 1603 -and (Get-LogText) -match 'VulnAgent could not be set up')
     Check '... and is undone' (-not (Test-Path $BinDir) -and -not (Get-Entries) -and -not (Get-Task) -and -not (Test-Trusted) -and -not (Test-Path HKLM:\SOFTWARE\vulnagent))
     Remove-Item $DataDir
 
@@ -131,7 +131,7 @@ try {
     Check 'NOHARDENING=1 removes the hardening task' (-not (Get-Task 'vulnagent-hardening'))
     Check 'NOACTIONS=1 removes the task for the actions' (-not (Get-Task 'vulnagent-actions'))
     $rc = Invoke-Msi 'older' "/i `"$Msi`""
-    Check 'refuses an older version' ($rc -ne 0 -and (Get-LogText) -match 'newer version of Veltrix')
+    Check 'refuses an older version' ($rc -ne 0 -and (Get-LogText) -match 'newer version of VulnAgent')
     $rc = Invoke-Msi 'change' "/i `"$NextMsi`" GROUP=`"Windows servers`" NOFIRSTSCAN=1"
     Check 'changes only the group' ($rc -eq 0 -and (Get-Config).product_type -ceq 'Windows servers' -and (Get-Config).api_token -ceq $Key)
     Check '... and hardening and actions stay off' (-not (Get-Task 'vulnagent-hardening') -and -not (Get-Task 'vulnagent-actions'))
@@ -143,20 +143,23 @@ try {
     Check '... the registry values and the authority are gone' (-not (Test-Path HKLM:\SOFTWARE\vulnagent) -and -not (Test-Trusted))
     Check '... the config with the key is gone, the logs stay' (-not (Test-Path $Conf) -and (Test-Path "$DataDir\vulnagent.log"))
 
-    # machines that already have the agent, before there were actions: with the first MSI, and with install.ps1
+    # machines that already have the agent: from before there were actions, with the first MSI and with install.ps1, and
+    # with the MSI that was called Veltrix
     $settings = "SERVER=127.0.0.1 GROUP=`"Windows 11`" APIKEY=$Key CACERT=`"$Work\defectdojo-ca.crt`" SCANTIME=21:10 NOFIRSTSCAN=1"
-    foreach ($way in 'MSI', 'install.ps1') {
+    foreach ($way in 'MSI', 'install.ps1', 'Veltrix') {
         if ($way -eq 'MSI') { $rc = Invoke-Msi 'old-msi' "/i `"$Old\vulnagent.msi`" $settings" }
+        elseif ($way -eq 'Veltrix') { $rc = Invoke-Msi 'veltrix-msi' "/i `"$Old\veltrix.msi`" $settings" }
         else {
             Import-Certificate "$Work\defectdojo-ca.crt" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Old\install.ps1" -Url https://127.0.0.1:8443 -Token $Key -ProductType 'Windows 11' -At 21:10 -NoRun | Out-Host
             $rc = $LASTEXITCODE
         }
-        Check "the old version is installed with $way, without actions" ($rc -eq 0 -and (Get-Task) -and -not (Get-Task 'vulnagent-actions'))
+        if ($way -eq 'Veltrix') { Check 'the version called Veltrix is installed' ($rc -eq 0 -and @(Get-Entries)[0].DisplayName -ceq 'Veltrix' -and (Get-Task 'vulnagent-actions')) }
+        else { Check "the old version is installed with $way, without actions" ($rc -eq 0 -and (Get-Task) -and -not (Get-Task 'vulnagent-actions')) }
         $rc = Invoke-Msi "over-old-$way" "/i `"$Msi`" NOFIRSTSCAN=1"
         $c = Get-Config
         Check '... the new MSI installs over it without asking' ($rc -eq 0 -and @(Get-Entries).Count -eq 1 -and (Get-Content "$BinDir\vulnagent-win.ps1" -Raw) -match 'CheckActions')
-        Check '... and Installed apps shows it as Veltrix' (@(Get-Entries)[0].DisplayName -ceq 'Veltrix')
+        Check '... and Installed apps shows it as VulnAgent' (@(Get-Entries)[0].DisplayName -ceq 'VulnAgent')
         Check '... and keeps server, group, key and time' ($c.url -ceq 'https://127.0.0.1:8443' -and $c.product_type -ceq 'Windows 11' -and $c.api_token -ceq $Key -and (Get-Task).Triggers[0].StartBoundary -match 'T21:10')
         Remove-Item "$Work\actions.jsonl" -ErrorAction SilentlyContinue
         Invoke-ActionTask 'hardening'

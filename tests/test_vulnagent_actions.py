@@ -63,6 +63,18 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(why(version, "harden"), "", version)
         self.assertEqual(why("1.4.0", "harden", harden="off"), "off")
 
+    def test_the_pages_say_vulnagent_where_an_agent_says_defectdojo(self):
+        for said, shown in (
+                ("uploaded to DefectDojo product 'pc' (test 4): created 0", "uploaded to VulnAgent product 'pc' (test 4): created 0"),
+                ("cannot reach DefectDojo at https://defectdojo.example:8443: x", "cannot reach VulnAgent at https://defectdojo.example:8443: x"),
+                ("DefectDojo's answer. On the DefectDojo server", "VulnAgent's answer. On the VulnAgent server"),
+                ("uploaded to DefectDojo product 'DefectDojo'", "uploaded to VulnAgent product 'DefectDojo'"),
+                ("https://DefectDojo.example, SRV-DefectDojo, DefectDojo-1", "https://DefectDojo.example, SRV-DefectDojo, DefectDojo-1"), ("", "")):
+            self.assertEqual(actions.renamed(said), shown)
+        self.assertEqual(actions._shown([{"action": "scan", "state": "done", "message": "to DefectDojo"}])[0]["message"], "to VulnAgent")
+        agent = {"version": "1.4.0", "refuses": {"restart": "the DefectDojo server"}}
+        self.assertEqual((actions.refusal(agent, "restart"), actions.refusal(agent, "scan")), ("the VulnAgent server", None))
+
     def test_the_tab_is_for_administrators(self):
         self.assertRegex(actions.tab(""), r"^\{% if request\.user\.is_superuser %\}")
 

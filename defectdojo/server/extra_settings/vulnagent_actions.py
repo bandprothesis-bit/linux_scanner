@@ -142,11 +142,17 @@ def _number(version):
     return tuple(int(n) for n in version.split(".")) if re.fullmatch(r"\d+(\.\d+)*", version) else (0,)
 
 
+def renamed(text):
+    """An agent's text for the page. The agents write DefectDojo, which people here know as VulnAgent. Not in
+    the database, so that results from before show it too. A machine's name, which is in quotes, stays."""
+    return re.sub(r"(?<![\w'./-])DefectDojo\b(?![./-]\w)", "VulnAgent", text)
+
+
 def refusal(agent, action):
     """Why this agent can't do it, or None."""
     if action in SINCE and _number(agent["version"]) < _number(SINCE[action]):
-        return f"it needs version {SINCE[action]} or later of the agent. Install the new veltrix.msi over the old one."
-    return agent["refuses"].get(action)
+        return f"it needs version {SINCE[action]} or later of the agent. Install the new vulnagent.msi over the old one."
+    return renamed(agent["refuses"].get(action, "")) or None
 
 
 def ask(product, action, user):
@@ -232,6 +238,7 @@ def _shown(rows):
         row["label"] = ACTIONS[row["action"]][0] if row["action"] in ACTIONS else row["action"]
         row["state_text"], row["color"] = STATES.get(row["state"], (row["state"], "default"))
         row["open"] = row["state"] in {"waiting", "running"}
+        row["message"] = renamed(row["message"])
     return rows
 
 
@@ -391,7 +398,7 @@ def _report_page(request, number):
     return render(request, "vulnagent/actions_report.html", {
         "a": action, "r": details, "title": title, "good": good, "bad": bad, "undo": details["kind"] == "undo",
         "values": sum(len(row["values"]) for row in details["settings"]), "exists": Product.objects.filter(id=action["product_id"]).exists(),
-        "file_name": f"Veltrix {title} {action['machine']} {action['finished_at']:%Y-%m-%d}"})
+        "file_name": f"VulnAgent {title} {action['machine']} {action['finished_at']:%Y-%m-%d}"})
 
 
 def urls(prefix=""):
@@ -401,9 +408,8 @@ def urls(prefix=""):
     api = csrf_exempt(never_cache(_api))  # it takes no session, see there
     return [
         re_path(rf"^{prefix}product/(?P<pid>\d{{1,9}})/actions$", never_cache(_page), name=URL_NAME),
-        re_path(rf"^{prefix}veltrix/actions$", never_cache(_log_page), name=LOG_URL_NAME),
-        re_path(rf"^{prefix}veltrix/actions/(?P<number>\d{{1,18}})/report$", never_cache(_report_page), name=REPORT_URL_NAME),
-        re_path(rf"^{prefix}vulnagent/actions$", never_cache(_log_page)),  # its old address, for bookmarks
+        re_path(rf"^{prefix}vulnagent/actions$", never_cache(_log_page), name=LOG_URL_NAME),
+        re_path(rf"^{prefix}vulnagent/actions/(?P<number>\d{{1,18}})/report$", never_cache(_report_page), name=REPORT_URL_NAME),
         # the agents that are installed ask here: don't rename these two
         re_path(rf"^{prefix}api/v2/vulnagent/actions/take/$", api),
         re_path(rf"^{prefix}api/v2/vulnagent/actions/(?P<number>\d{{1,18}})/result/$", api),
@@ -456,7 +462,7 @@ PAGE = """{% extends "base.html" %}
 <div class="row"><div class="col-md-12">
 <h3>Actions</h3>
 {% if not agent %}
-<div class="alert alert-warning" role="alert" id="vulnagent-agent-status"><b>This computer doesn't ask for actions yet.</b> It needs version {{ first_version }} or later of the Windows agent: install the new veltrix.msi over the old one. The buttons work about 5 minutes after that, once the computer has reported a scan. Linux agents can't do this yet.</div>
+<div class="alert alert-warning" role="alert" id="vulnagent-agent-status"><b>This computer doesn't ask for actions yet.</b> It needs version {{ first_version }} or later of the Windows agent: install the new vulnagent.msi over the old one. The buttons work about 5 minutes after that, once the computer has reported a scan. Linux agents can't do this yet.</div>
 {% elif agent.online %}<p id="vulnagent-agent-status"><b>The agent is online.</b> It last asked {{ agent.seen|timesince }} ago (version {{ agent.version }}).</p>
 {% else %}<div class="alert alert-warning" role="alert" id="vulnagent-agent-status"><b>The agent last asked {{ agent.seen|timesince }} ago.</b> The computer is probably switched off, or can't reach this server. What you ask for now waits until it is back, but not longer than the time below.</div>
 {% endif %}
@@ -498,7 +504,7 @@ REPORT_PAGE = """{% load static %}<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{{ file_name }}</title>
-<link rel="icon" href="{% static 'dojo/img/favicon.svg' %}?v=veltrix">
+<link rel="icon" href="{% static 'dojo/img/favicon.svg' %}?v=vulnagent">
 <style>
 :root { color-scheme: light; --ink: #14213d; --muted: #566074; --line: #dde2ea; }
 * { box-sizing: border-box; }
@@ -551,7 +557,7 @@ ul.plain { margin: 0; padding: 0; list-style: none; columns: 2; column-gap: 32px
 <main>
 <header>
     <div><h1>{{ title }}: {{ a.machine }}</h1><p class="muted">{{ a.finished_at|date:"DATE_FORMAT" }}</p></div>
-    <img src="{% static 'dojo/img/logo.svg' %}?v=veltrix" alt="">
+    <img src="{% static 'dojo/img/logo.svg' %}?v=vulnagent" alt="">
 </header>
 <dl class="facts">
     <dt>Computer</dt><dd>{{ r.host }}, {{ r.system }}</dd>
@@ -598,7 +604,7 @@ ul.plain { margin: 0; padding: 0; list-style: none; columns: 2; column-gap: 32px
 {% if undo %}<h2>About this report</h2>
 <p>These settings have the values from before the first &ldquo;Apply safe hardening&rdquo; again. To turn the safe hardening on again, use that button on the tab Actions of this computer.</p>
 {% else %}<h2>How to undo this</h2>
-<p>Open this computer in DefectDojo, tab Actions, and choose <b>Undo safe hardening</b>. It puts back every value in the column Before. Or do it on the computer, in PowerShell as administrator:</p>
+<p>Open this computer in VulnAgent, tab Actions, and choose <b>Undo safe hardening</b>. It puts back every value in the column Before. Or do it on the computer, in PowerShell as administrator:</p>
 <p><code>&amp; &quot;$env:ProgramFiles\\vulnagent\\vulnagent-harden.ps1&quot; -Undo quick</code></p>
 {% endif %}
 <p class="muted">Written by {{ r.agent }} on the computer. The values were read again after the change.</p>

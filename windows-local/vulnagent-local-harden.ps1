@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Veltrix (vulnagent-local hardening for Windows): checks the machine against the
+    vulnagent-local hardening for Windows: checks the machine against the
     Microsoft security baselines, applies the recommended settings when asked,
     and writes the reports on this machine. Nothing is sent to a server, unless
     you set up a webhook for alerts.
@@ -3383,7 +3383,7 @@ function ConvertTo-HardeningHtml($Report, $Results) {
     $out.Add('<style>' + $HtmlStyle + '</style></head><body>')
     $out.Add('<h1>Hardening report &ndash; ' + (Format-Html $hi.host) + '</h1>')
     $meta = @(("$($hi.os) $($hi.version).$($hi.ubr)" + $(if ($hi.release) { " ($($hi.release))" } else { '' })), $hi.role,
-              "generated $(([string]$Report.generated).Replace('T', ' '))", ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'Veltrix'))
+              "generated $(([string]$Report.generated).Replace('T', ' '))", ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'VulnAgent'))
     if ($DryRun -and ($Report.changes -or $Report.undone)) { $meta += 'dry run: nothing changed' }
     $out.Add('<div class="mut">' + (($meta | ForEach-Object { Format-Html $_ }) -join ' &middot; ') + '</div>')
     $out.Add('<div class="mut">Compared with: ' + (Format-Html $Report.baseline) + '</div>')
@@ -3541,7 +3541,7 @@ function Update-ReportIndex {
     $out.Add('<meta name="viewport" content="width=device-width,initial-scale=1"><title>Reports - ' + (Format-Html $name) + '</title>')
     $out.Add('<style>' + $HtmlStyle + 'a.card{text-decoration:none}</style></head><body>')
     $out.Add('<h1>Security reports &ndash; ' + (Format-Html $name) + '</h1>')
-    $out.Add('<div class="mut">Veltrix: these reports stay on this machine, in ' + (Format-Html $dir) + '. Updated ' + (Get-Date).ToString('yyyy-MM-dd HH:mm') + '.</div>')
+    $out.Add('<div class="mut">VulnAgent: these reports stay on this machine, in ' + (Format-Html $dir) + '. Updated ' + (Get-Date).ToString('yyyy-MM-dd HH:mm') + '.</div>')
     $out.Add('<div class="cards">')
     foreach ($k in @(@('scan', 'Latest scan'), @('hardening', 'Latest hardening check'), @('ai', 'Latest AI agent scan'))) {
         $last = @($runs | Where-Object { $_.kind -eq $k[0] }) | Select-Object -First 1
@@ -3851,7 +3851,7 @@ function Invoke-Main {
                     Enable-ModernTls
                     $fmt = "$($cfg.alert_webhook_format)".ToLower()
                     $whPayload = if ($fmt -eq 'slack' -or $fmt -eq 'discord' -or $fmt -eq 'teams') {
-                        $txt = "Veltrix (hardening) on $($hi.host): score $score%, $($newAlertable.Count) newly failing check(s) >= $($cfg.alert_min_severity)."
+                        $txt = "VulnAgent (hardening) on $($hi.host): score $score%, $($newAlertable.Count) newly failing check(s) >= $($cfg.alert_min_severity)."
                         if ($newAlertable.Count -gt 0) {
                             $txt += "`n" + ((@($newAlertable | Select-Object -First 10 | ForEach-Object { "- [$($_.severity)] $($_.title)" })) -join "`n")
                         }

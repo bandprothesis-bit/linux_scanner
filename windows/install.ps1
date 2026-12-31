@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Install the Veltrix agent for Windows and register the machine with DefectDojo.
+    Install the VulnAgent for Windows and register the machine with DefectDojo.
 
 .DESCRIPTION
     Run from an elevated PowerShell on each Windows machine. It:
@@ -91,11 +91,11 @@ if ($Uninstall) {
     }
     if ($Purge) {
         Remove-Item $DataDir -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host 'Veltrix removed, including its config and reports.'
+        Write-Host 'VulnAgent removed, including its config and reports.'
     } elseif ($FromMsi) {
-        Write-Host "Veltrix removed, including its config with the API key ($DataDir kept: logs and reports)."
+        Write-Host "VulnAgent removed, including its config with the API key ($DataDir kept: logs and reports)."
     } else {
-        Write-Host "Veltrix removed ($DataDir kept; add -Purge to delete it)."
+        Write-Host "VulnAgent removed ($DataDir kept; add -Purge to delete it)."
     }
     return
 }
@@ -130,7 +130,7 @@ function Install-Script([string]$Name, [string]$Target, [string]$Marker) {
     Write-Host "installed $Target"
 }
 if ($FromMsi) {
-    foreach ($f in $Agent, $Harden) { if (-not (Test-Path $f)) { throw "$f is missing: repair Veltrix in Installed apps, or run the MSI again" } }
+    foreach ($f in $Agent, $Harden) { if (-not (Test-Path $f)) { throw "$f is missing: repair VulnAgent in Installed apps, or run the MSI again" } }
     # an update keeps the hardening check off where it was turned off
     if ((Get-ItemProperty $RegKey -ErrorAction SilentlyContinue).NoHardening -eq 1) { $NoHardening = [switch]$true }
 } else {
@@ -148,7 +148,7 @@ New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "could not restrict access to $DataDir (icacls exit $LASTEXITCODE)" }
 
 $cfg = [ordered]@{
-    _comment             = 'Veltrix agent for Windows -> DefectDojo. See windows/README.md for all options.'
+    _comment             = 'VulnAgent for Windows -> DefectDojo. See windows/README.md for all options.'
     url                  = ''
     api_token            = ''
     product_type         = 'Windows servers'
@@ -204,7 +204,7 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-    -Description 'Veltrix: scan for missing updates, outdated software and AI agents, report to DefectDojo' -Force | Out-Null
+    -Description 'VulnAgent: scan for missing updates, outdated software and AI agents, report to DefectDojo' -Force | Out-Null
 Write-Host "scheduled task '$TaskName' runs daily at $At (+ up to 45 min)$(if (-not $cfg.include_ai_agents) { ', without the AI agent scan' })"
 
 if ($NoHardening) {
@@ -217,7 +217,7 @@ if ($NoHardening) {
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $HardenTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-        -Description 'Veltrix: compare with the Microsoft security baseline, report to DefectDojo (changes nothing)' -Force | Out-Null
+        -Description 'VulnAgent: compare with the Microsoft security baseline, report to DefectDojo (changes nothing)' -Force | Out-Null
     Write-Host "scheduled task '$HardenTask' runs daily at $At (+ up to 45 min), audit only"
 }
 
@@ -236,7 +236,7 @@ if (-not $cfg.remote_actions) {
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $ActionTask -Action $action -Trigger $often, $atStart -Principal $principal -Settings $settings `
-        -Description 'Veltrix: do what an administrator asks for in DefectDojo (scan, security updates, restart, hardening)' -Force | Out-Null
+        -Description 'VulnAgent: do what an administrator asks for in DefectDojo (scan, security updates, restart, hardening)' -Force | Out-Null
     Write-Host "scheduled task '$ActionTask' asks DefectDojo every 5 minutes what to do (scan, security updates, restart, hardening)"
 }
 
