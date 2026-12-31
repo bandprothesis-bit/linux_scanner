@@ -1,4 +1,4 @@
-"""What Ask Veltrix (vulnagent_ask.py) can look up in DefectDojo to answer a question.
+"""What Ask VulnAgent (vulnagent_ask.py) can look up in DefectDojo to answer a question.
 
 This file is the limit of what the AI model can do. It can ask for the lookups in TOOLS and for
 nothing else, so these rules hold whatever it is told, also by text in a finding:

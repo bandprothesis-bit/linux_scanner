@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Veltrix (vulnagent-local unified monitor for Windows): scans for new vulnerabilities,
+    vulnagent-local unified monitor for Windows: scans for new vulnerabilities,
     CISA KEV hits, local AI agents and MCP servers, automatically downloads and
     installs Windows updates with NO restart, and runs workload-aware OS hardening.
 

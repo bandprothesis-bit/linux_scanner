@@ -1,4 +1,4 @@
-# Veltrix + DefectDojo
+# VulnAgent + DefectDojo
 
 This add-on sends every machine's results to one central [DefectDojo](https://github.com/DefectDojo/django-DefectDojo) console. DefectDojo is an open-source (OWASP) vulnerability management web application.
 
@@ -31,7 +31,7 @@ Customers with **Microsoft Defender for Endpoint** can feed the same DefectDojo 
 
 **Which findings to patch first:** a daily job on the DefectDojo server, which the server's `setup.sh` installs, marks the vulnerabilities that attackers already use, with data from CISA, EPSS, Exploit-DB and Microsoft. For a missing Windows update it also finds out which CVEs that update fixes. See [server/enrich/README.md](server/enrich/README.md).
 
-**Questions in plain words:** *Ask Veltrix* in the menu answers administrators from this data, with a Claude model in your Azure. It is off until you set it up: [server/README.md](server/README.md#ask-veltrix) for one server, [ask-gateway/](ask-gateway/README.md) for the AI service of all of them.
+**Questions in plain words:** *Ask VulnAgent* in the menu answers administrators from this data, with a Claude model in your Azure. It is off until you set it up: [server/README.md](server/README.md#ask-vulnagent) for one server, [ask-gateway/](ask-gateway/README.md) for the AI service of all of them.
 
 ## 1. DefectDojo server (one VM)
 

@@ -1,8 +1,8 @@
-# Veltrix
+# VulnAgent
 
 Scans Linux and Windows machines for vulnerabilities, installs updates, and reports to one [DefectDojo portal](defectdojo/server/README.md).
 
-> **The name.** Veltrix was called *VulnAgent* until December 2026. People see the new name everywhere: portal, reports, emails and installer. Commands, files, folders, services, scheduled tasks, the API user, and the tags and engagements in DefectDojo keep the name `vulnagent`. Installed agents, their updates and the history of the findings depend on it, so don't rename those.
+> **The name.** For two days in December 2026, versions 1.3.0 and 1.4.0 of the Windows agent and the pages in DefectDojo said *Veltrix*. It is the same application: a normal update brings the name VulnAgent back and keeps everything else.
 
 The rest of this page is about the Linux agent. See also [Windows](windows/README.md), its [installer](windows/msi/README.md), and [Windows without a server](windows-local/README.md).
 

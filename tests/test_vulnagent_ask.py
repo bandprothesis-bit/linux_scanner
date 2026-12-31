@@ -1,4 +1,4 @@
-"""Tests for Ask Veltrix. Run: python3 -m unittest discover tests
+"""Tests for Ask VulnAgent. Run: python3 -m unittest discover tests
 
 What needs DefectDojo's database (who sees what, the limits, the pages) was tested on a running one.
 """
@@ -285,16 +285,16 @@ elif args[:3] == ["aigateway", "api-key", "create"]:
 elif args[:3] == ["aigateway", "api-key", "list-secrets"]: read("key-" + option("--name"))
 elif args[:3] == ["aigateway", "model-provider", "create"]:
     with open(path("models"), "w") as f: json.dump({"value": [{"name": "m-1", "properties": {"deployment": {"modelName": "claude-sonnet-5-6"}}}]}, f)
-elif args[:2] == ["deployment", "group"] and "ask-veltrix-customers" in args:
+elif args[:2] == ["deployment", "group"] and "ask-vulnagent-customers" in args:
     customers = json.loads(next(a for a in args if a.startswith("customers="))[10:])
-    with open(path("alias"), "w") as f: json.dump({"properties": {"policies": [{"type": "costLimit", "overrides": [
+    with open(path("alias-ask-vulnagent"), "w") as f: json.dump({"properties": {"policies": [{"type": "costLimit", "overrides": [
         {"amount": c["monthlyUsd"], "apiKeyResourceId": "/x/apiKeys/" + c["name"]} for c in customers]}, {"type": "requestRateLimit"}]}}, f)
 elif args[0] == "rest":
     url = option("--url").split("?")[0]
     if os.path.exists(path("broken")): sys.exit("ERROR: Forbidden")
     if "/apiKeys/" in url and option("--method") == "delete": os.remove(path("key-" + url.split("/")[-1]))
     elif "/apiKeys/" in url: read("key-" + url.split("/")[-1])
-    else: read("alias" if "/aliases/" in url else "models")
+    else: read("alias-" + url.split("/")[-1] if "/aliases/" in url else "models")
 '''
 CURL = '#!/bin/sh\ncat > "$STATE/header"\necho "$*" >> "$STATE/log"\nprintf "{}\\n200"\n'
 
@@ -325,8 +325,8 @@ class GatewayTest(unittest.TestCase):
 
     def test_customers_from_the_first_to_the_last(self):
         self.assertIn("setup first", self.run_it("list", code=1))
-        self.assertIn("--country", self.run_it("setup", "--name", "veltrix-ai", "--organization", "A B", "--country", "Greece", code=1))
-        self.run_it("setup", "--name", "veltrix-ai", "--organization", "A B", "--country", "GR")
+        self.assertIn("--country", self.run_it("setup", "--name", "vulnagent-ai", "--organization", "A B", "--country", "Greece", code=1))
+        self.run_it("setup", "--name", "vulnagent-ai", "--organization", "A B", "--country", "GR")
         out = self.run_it("customer", "customer-a", "50") + self.run_it("customer", "customer-b", "20") + self.run_it("customer", "customer-a", "80")
         self.assertIn("--url https://gw.example/default/models/anthropic/v1/messages --key-file customer-a.key", out)
         self.assertEqual(self.run_it("list"), "customer-a\t80 US dollars each month\ncustomer-b\t20 US dollars each month\n")
@@ -343,8 +343,17 @@ class GatewayTest(unittest.TestCase):
         self.run_it("setup", "--capacity", "300")
         self.assertEqual(self.run_it("list"), "customer-b\t20 US dollars each month\n")
 
+    def test_a_gateway_with_the_former_name_keeps_its_customers(self):
+        self.run_it("setup", "--name", "vulnagent-ai", "--organization", "A B", "--country", "GR")
+        self.run_it("customer", "customer-a", "50")
+        os.rename(os.path.join(self.dir, "alias-ask-vulnagent"), os.path.join(self.dir, "alias-ask-veltrix"))
+        self.assertEqual(self.run_it("list"), "customer-a\t50 US dollars each month\n")
+        self.run_it("setup")
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "alias-ask-vulnagent")))
+        self.assertEqual(self.run_it("list"), "customer-a\t50 US dollars each month\n")
+
     def test_an_error_never_removes_the_budgets(self):
-        self.run_it("setup", "--name", "veltrix-ai", "--organization", "A B", "--country", "GR")
+        self.run_it("setup", "--name", "vulnagent-ai", "--organization", "A B", "--country", "GR")
         self.run_it("customer", "customer-a", "50")
         with open(os.path.join(self.dir, "broken"), "w", encoding="utf-8"):
             pass

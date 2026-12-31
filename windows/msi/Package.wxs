@@ -1,12 +1,12 @@
-<!-- The Veltrix agent for Windows. See README.md. It was called vulnagent before: the UpgradeCode, the folders, the
-     registry key and the scheduled tasks keep that name, or an update would not find the agent that is installed. -->
+<!-- The VulnAgent for Windows. See README.md. Don't change the UpgradeCode, the folders, the registry
+     key and the names of the scheduled tasks: an update would not find the agent that is installed. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Veltrix" Manufacturer="Veltrix" Version="$(Version)" UpgradeCode="7D1A9E0B-5C0F-4E55-9C2B-6F2C1B7A4E31"
+  <Package Name="VulnAgent" Manufacturer="VulnAgent" Version="$(Version)" UpgradeCode="7D1A9E0B-5C0F-4E55-9C2B-6F2C1B7A4E31"
            Scope="perMachine" InstallerVersion="500" Compressed="yes">
-    <SummaryInformation Description="Veltrix agent for Windows: vulnerability, hardening and AI agent scan, reports to DefectDojo" />
+    <SummaryInformation Description="VulnAgent for Windows: vulnerability, hardening and AI agent scan, reports to DefectDojo" />
     <!-- The old version goes inside the same transaction: when the new one fails, the old one stays. -->
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
-                  DowngradeErrorMessage="A newer version of Veltrix is already installed." />
+                  DowngradeErrorMessage="A newer version of VulnAgent is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- The scripts have no version number, and Windows Installer keeps such a file when it was changed after it was
@@ -40,14 +40,14 @@
     <SetProperty Action="FillInsecure" Id="INSECURE" Value="1" After="AppSearch" Sequence="ui" Condition="NOT INSECURE AND SAVED_INSECURE = &quot;#1&quot;" />
 
     <!-- Windows Server 2012 is 6.2. Its PowerShell is older than 5.1 until WMF 5.1 is installed. -->
-    <Launch Condition="Installed OR (VersionNT64 &gt;= 602)" Message="Veltrix needs Windows 10, Windows Server 2012 or later (64-bit)." />
+    <Launch Condition="Installed OR (VersionNT64 &gt;= 602)" Message="VulnAgent needs Windows 10, Windows Server 2012 or later (64-bit)." />
     <Property Id="POWERSHELLVERSION"><RegistrySearch Id="PowerShell" Root="HKLM" Key="SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine" Name="PowerShellVersion" Type="raw" /></Property>
     <Launch Condition="Installed OR (POWERSHELLVERSION &gt;= &quot;5.1&quot;)"
-            Message="Veltrix needs Windows PowerShell 5.1. On Windows Server 2012 and 2012 R2, install Windows Management Framework 5.1 from Microsoft first." />
+            Message="VulnAgent needs Windows PowerShell 5.1. On Windows Server 2012 and 2012 R2, install Windows Management Framework 5.1 from Microsoft first." />
 
     <!-- "Installed apps" -->
-    <Icon Id="veltrix.ico" SourceFile="images\veltrix.ico" />
-    <Property Id="ARPPRODUCTICON" Value="veltrix.ico" />
+    <Icon Id="vulnagent.ico" SourceFile="images\vulnagent.ico" />
+    <Property Id="ARPPRODUCTICON" Value="vulnagent.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/bandprothesis-bit/linux_scanner/tree/defectdojo/windows" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -61,7 +61,7 @@
         </Component>
       </Directory>
     </StandardDirectory>
-    <Feature Id="Agent" Title="Veltrix" AllowAbsent="no">
+    <Feature Id="Agent" Title="VulnAgent" AllowAbsent="no">
       <ComponentRef Id="Scan" />
       <ComponentRef Id="Harden" />
       <ComponentRef Id="Setup" />

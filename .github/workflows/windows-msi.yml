@@ -23,21 +23,27 @@ jobs:
           persist-credentials: false
           ref: bac6abe04378ad50d9399f46be150c9fd462ee44  # the first MSI, version 1.1.0: the tests update it
           path: old
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: 11befe9d654a1ff7b82ec7fba836ac1746cd1217  # version 1.4.0, which was called Veltrix
+          path: veltrix
       - name: Build
         shell: pwsh
         run: |
           windows/msi/build.ps1 -Output out
-          # only for the tests: the same package with a higher version, and the first one that was given out
+          # only for the tests: the same package with a higher version, and two that were given out
           windows/msi/build.ps1 -Output next -Version 99.0.0
           old/windows/msi/build.ps1 -Output old-out
+          veltrix/windows/msi/build.ps1 -Output veltrix-out
           New-Item -ItemType Directory test-files/old | Out-Null
-          Copy-Item next/veltrix.msi test-files/next.msi
-          Copy-Item old-out/vulnagent.msi, old/windows/*.ps1 test-files/old/
+          Copy-Item next/vulnagent.msi test-files/next.msi
+          Copy-Item old-out/vulnagent.msi, veltrix-out/veltrix.msi, old/windows/*.ps1 test-files/old/
           Copy-Item (Get-ChildItem windows/msi/actions/obj -Recurse -Filter VulnagentSetup.dll | Select-Object -First 1).FullName test-files/
       - uses: actions/upload-artifact@v7
         with:
-          name: veltrix-msi
-          path: out/veltrix.msi
+          name: vulnagent-msi
+          path: out/vulnagent.msi
       - uses: actions/upload-artifact@v7
         with:
           name: only-for-the-tests
@@ -56,14 +62,14 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v8
-        with: { name: veltrix-msi, path: windows/msi/actions/built }
+        with: { name: vulnagent-msi, path: windows/msi/actions/built }
       - uses: actions/download-artifact@v8
         with: { name: only-for-the-tests, path: windows/msi/actions/built }
       - name: Test
         shell: powershell
         run: |
           $m = (Resolve-Path windows\msi\actions\built).Path
-          $a = @{ Msi = "$m\veltrix.msi" }
+          $a = @{ Msi = "$m\vulnagent.msi" }
           if ('${{ matrix.test }}' -eq 'silent') { $a.NextMsi = "$m\next.msi"; $a.Old = "$m\old" }
           & windows\msi\tests\${{ matrix.test }}.ps1 @a
       - uses: actions/upload-artifact@v7
@@ -76,8 +82,7 @@ jobs:
             windows/msi/tests/work/screenshots/
 
   # After a merge: the package that passed the tests, for download without a GitHub account from
-  # https://github.com/bandprothesis-bit/linux_scanner/releases/latest/download/veltrix.msi
-  # and, the same file, under the old name vulnagent.msi: links that were given out keep working
+  # https://github.com/bandprothesis-bit/linux_scanner/releases/latest/download/vulnagent.msi
   release:
     needs: test
     if: github.event_name == 'push'
@@ -88,7 +93,7 @@ jobs:
     concurrency: release
     steps:
       - uses: actions/download-artifact@v8
-        with: { name: veltrix-msi }
+        with: { name: vulnagent-msi }
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,8 +103,7 @@ jobs:
           version=$(sed -n "s/^\$VERSION = '\([0-9.]*\)'.*/\1/p" agent.ps1)
           [ -n "$version" ]
           tag="windows-agent-$version"
-          cp veltrix.msi vulnagent.msi
-          for f in veltrix vulnagent; do sha256sum $f.msi > $f.msi.sha256; done
+          sha256sum vulnagent.msi > vulnagent.msi.sha256
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --latest \
-            --title "Veltrix agent for Windows $version" --notes "The Windows agent as an installer. How to install and update it: https://github.com/$GH_REPO/blob/defectdojo/windows/msi/README.md"
-          gh release upload "$tag" {veltrix,vulnagent}.msi{,.sha256} --clobber
+            --title "VulnAgent for Windows $version" --notes "The Windows agent as an installer. How to install and update it: https://github.com/$GH_REPO/blob/defectdojo/windows/msi/README.md"
+          gh release upload "$tag" vulnagent.msi vulnagent.msi.sha256 --clobber

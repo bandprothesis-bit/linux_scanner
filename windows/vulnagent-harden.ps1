@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Veltrix (vulnagent hardening for Windows): checks the machine against the Microsoft
+    vulnagent hardening for Windows: checks the machine against the Microsoft
     security baselines, applies the recommended settings when asked, and sends
     the result to DefectDojo.
 
@@ -3243,7 +3243,7 @@ function ConvertTo-HardeningHtml($Report, $Results) {
     $out.Add('<style>' + $HtmlStyle + '</style></head><body>')
     $out.Add('<h1>Hardening report &ndash; ' + (Format-Html $hi.host) + '</h1>')
     $meta = @(("$($hi.os) $($hi.version).$($hi.ubr)" + $(if ($hi.release) { " ($($hi.release))" } else { '' })), $hi.role,
-              "generated $(([string]$Report.generated).Replace('T', ' '))", ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'Veltrix'))
+              "generated $(([string]$Report.generated).Replace('T', ' '))", ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'VulnAgent'))
     if ($DryRun) { $meta += 'dry run: not sent to DefectDojo' }
     $out.Add('<div class="mut">' + (($meta | ForEach-Object { Format-Html $_ }) -join ' &middot; ') + '</div>')
     $out.Add('<div class="mut">Compared with: ' + (Format-Html $Report.baseline) + '</div>')

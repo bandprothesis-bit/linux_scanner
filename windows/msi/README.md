@@ -1,8 +1,8 @@
-# veltrix.msi
+# vulnagent.msi
 
-**Download: [veltrix.msi](https://github.com/bandprothesis-bit/linux_scanner/releases/latest/download/veltrix.msi)**, always the latest version. No GitHub account is needed.
+**Download: [vulnagent.msi](https://github.com/bandprothesis-bit/linux_scanner/releases/latest/download/vulnagent.msi)**, always the latest version. No GitHub account is needed.
 
-The installer was called `vulnagent.msi` before version 1.3.0, and that link still gives the latest version. Over an older agent it works as an [update](#update-change-uninstall): *Installed apps* then shows **Veltrix** instead of *vulnagent*. The folders, the scheduled tasks and the user of the API key keep the name `vulnagent`.
+Versions 1.3.0 and 1.4.0 were called `veltrix.msi`. Over those and over older agents this one works as an [update](#update-change-uninstall), and *Installed apps* then shows **VulnAgent**.
 
 The [Windows agent](../README.md) as one installer package. It asks for three things: the **DefectDojo server**, the **group** and the **API key**. It installs the same scripts and nightly tasks as `install.ps1`, and appears in *Installed apps* with a normal uninstall.
 
@@ -10,7 +10,7 @@ It needs 64-bit Windows 10 or 11, or Windows Server 2012 or later, with Windows 
 
 ## Install on one computer
 
-Double-click `veltrix.msi`, or run `msiexec /i veltrix.msi`, and fill in:
+Double-click `vulnagent.msi`, or run `msiexec /i vulnagent.msi`, and fill in:
 
 | Field | What to enter |
 |---|---|
@@ -35,7 +35,7 @@ The first scan starts in the background when the installer finishes. The compute
 Without the dialog, give the values on the command line (as administrator, or as SYSTEM from Intune or SCCM):
 
 ```powershell
-msiexec /i veltrix.msi /qn SERVER=10.0.0.5 GROUP="Windows servers" APIKEY=<your-api-key> CACERT=defectdojo-ca.crt /l*v C:\Windows\Temp\veltrix-msi.log
+msiexec /i vulnagent.msi /qn SERVER=10.0.0.5 GROUP="Windows servers" APIKEY=<your-api-key> CACERT=defectdojo-ca.crt /l*v C:\Windows\Temp\vulnagent-msi.log
 ```
 
 | Property | Meaning |
@@ -58,9 +58,9 @@ The API key isn't written to the installer's log or the registry. On a command l
 
 ## Update, change, uninstall
 
-- **Update:** install the newer MSI over the old one. It keeps the settings, so `msiexec /i veltrix.msi /qn` is enough. If it fails, the old version stays. It also updates a computer that was set up with `install.ps1`.
-- **Change the server, group or key:** open the MSI again and choose **Change**, or run it with only the new value, such as `msiexec /i veltrix.msi /qn GROUP="Site B"`.
-- **Uninstall:** from *Installed apps*, or `msiexec /x veltrix.msi /qn`. It removes the scripts, the tasks, the config with the API key, and the certificate authority if the installer added it. Logs and reports stay in `C:\ProgramData\vulnagent`.
+- **Update:** install the newer MSI over the old one. It keeps the settings, so `msiexec /i vulnagent.msi /qn` is enough. If it fails, the old version stays. It also updates a computer that was set up with `install.ps1`.
+- **Change the server, group or key:** open the MSI again and choose **Change**, or run it with only the new value, such as `msiexec /i vulnagent.msi /qn GROUP="Site B"`.
+- **Uninstall:** from *Installed apps*, or `msiexec /x vulnagent.msi /qn`. It removes the scripts, the tasks, the config with the API key, and the certificate authority if the installer added it. Logs and reports stay in `C:\ProgramData\vulnagent`.
 
 ## Build it
 
@@ -70,7 +70,7 @@ On Windows with the .NET SDK 8 or later:
 .\build.ps1
 ```
 
-The package is `out\veltrix.msi`. Its version is `$VERSION` in `vulnagent-win.ps1`. GitHub also builds it for every pull request and change that touches these files: *Actions → Windows MSI → veltrix-msi*. After a merge into `defectdojo`, the package that passed the tests becomes the download above. Raise `$VERSION` with each change to the agent: a change without a new version replaces the file of the same release.
+The package is `out\vulnagent.msi`. Its version is `$VERSION` in `vulnagent-win.ps1`. GitHub also builds it for every pull request and change that touches these files: *Actions → Windows MSI → vulnagent-msi*. After a merge into `defectdojo`, the package that passed the tests becomes the download above. Raise `$VERSION` with each change to the agent: a change without a new version replaces the file of the same release.
 
 **Signing.** Without a signature, Windows shows *Unknown publisher*, and SmartScreen, AppLocker or an antivirus may block the package. With a code signing certificate in the certificate store or on a token:
 

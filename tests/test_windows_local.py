@@ -276,7 +276,7 @@ $out = @{ new = $new.host; old = ($null -eq (Read-NewReport 'scan' (Get-Date).Ad
 
 
 class Names(unittest.TestCase):
-    """The application is called Veltrix now. What installed agents depend on keeps the old name."""
+    """What installed agents depend on keeps its name."""
 
     def read(self, *path):
         with open(os.path.join(ROOT, *path), encoding="utf-8") as fh:

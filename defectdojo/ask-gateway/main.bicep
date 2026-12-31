@@ -1,4 +1,4 @@
-// The AI service of Ask Veltrix, for the DefectDojo servers of all customers: one Claude model in
+// The AI service of Ask VulnAgent, for the DefectDojo servers of all customers: one Claude model in
 // Microsoft Foundry, and one Azure AI Gateway in front of it. No server has a key of the model: the
 // gateway uses the model with its own identity, and each customer's server has a key of the gateway.
 //
@@ -28,7 +28,7 @@ param countryCode string
 @allowed(['technology', 'finance', 'healthcare', 'education', 'retail', 'manufacturing', 'government', 'media', 'other'])
 param industry string
 
-var tags = { application: 'ask-veltrix' }
+var tags = { application: 'ask-vulnagent' }
 
 resource foundry 'Microsoft.CognitiveServices/accounts@2025-10-01-preview' = {
   name: '${name}-models'

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Veltrix (vulnagent-local scan for Windows): finds missing Windows security updates,
+    vulnagent-local scan for Windows: finds missing Windows security updates,
     end-of-life Windows versions, outdated runtimes and applications, and the
     AI agents on the machine and the risks they bring, and writes the reports
     on this machine. Nothing is sent to a server, unless you set up a webhook
@@ -1650,13 +1650,13 @@ function ConvertTo-HtmlReport($Report, $Doc) {
     $all = @($Doc.findings | Sort-Object { $SeverityOrder[$_.severity] }, { $_.title })
     $out = New-Object Collections.Generic.List[string]
     $out.Add('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="X-UA-Compatible" content="IE=edge">')
-    $out.Add('<meta name="viewport" content="width=device-width,initial-scale=1"><title>Veltrix - ' + (Format-Html $hi.host) + '</title>')
+    $out.Add('<meta name="viewport" content="width=device-width,initial-scale=1"><title>VulnAgent - ' + (Format-Html $hi.host) + '</title>')
     $out.Add('<style>' + $HtmlStyle + '</style></head><body>')
     $out.Add('<h1>Security report &ndash; ' + (Format-Html $hi.host) + '</h1>')
     $meta = @(("$($hi.os) $($hi.version).$($hi.ubr)" + $(if ($hi.release) { " ($($hi.release))" } else { '' })),
               "generated $(([string]$Report.generated).Replace('T', ' '))")
     if ($hi.last_boot) { $meta += "last restart $(([string]$hi.last_boot).Replace('T', ' '))" }
-    $meta += ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'Veltrix')
+    $meta += ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'VulnAgent')
     $out.Add('<div class="mut">' + (($meta | ForEach-Object { Format-Html $_ }) -join ' &middot; ') + '</div>')
 
     if ($Report.errors) {
@@ -1894,7 +1894,7 @@ function Send-MonitoringAlert([string]$Kind, $Report, $Since, $Cfg, $HostInfo) {
         $fmt = "$($Cfg.alert_webhook_format)".ToLower()
         $payload = if ($fmt -eq 'slack' -or $fmt -eq 'teams' -or $fmt -eq 'discord') {
             $kevNote = if ($Report.summary -and [int]$Report.summary.kev_findings -gt 0) { " | CISA KEV: $($Report.summary.kev_findings)" } else { '' }
-            $txt = "Veltrix ($Kind) on $($HostInfo.host): $($newAlertable.Count) new or newly exploited finding(s) >= $($Cfg.alert_min_severity)$kevNote"
+            $txt = "VulnAgent ($Kind) on $($HostInfo.host): $($newAlertable.Count) new or newly exploited finding(s) >= $($Cfg.alert_min_severity)$kevNote"
             if ($newAlertable.Count -gt 0) {
                 $txt += "`n" + ((@($newAlertable | Select-Object -First 10 | ForEach-Object { "- [$($_.severity)] $($_.title)" })) -join "`n")
             }
@@ -1996,7 +1996,7 @@ function Update-ReportIndex {
     $out.Add('<meta name="viewport" content="width=device-width,initial-scale=1"><title>Reports - ' + (Format-Html $name) + '</title>')
     $out.Add('<style>' + $HtmlStyle + 'a.card{text-decoration:none}</style></head><body>')
     $out.Add('<h1>Security reports &ndash; ' + (Format-Html $name) + '</h1>')
-    $out.Add('<div class="mut">Veltrix: these reports stay on this machine, in ' + (Format-Html $dir) + '. Updated ' + (Get-Date).ToString('yyyy-MM-dd HH:mm') + '.</div>')
+    $out.Add('<div class="mut">VulnAgent: these reports stay on this machine, in ' + (Format-Html $dir) + '. Updated ' + (Get-Date).ToString('yyyy-MM-dd HH:mm') + '.</div>')
     $out.Add('<div class="cards">')
     foreach ($k in @(@('scan', 'Latest scan'), @('hardening', 'Latest hardening check'), @('ai', 'Latest AI agent scan'))) {
         $last = @($runs | Where-Object { $_.kind -eq $k[0] }) | Select-Object -First 1
@@ -3217,7 +3217,7 @@ function ConvertTo-AiHtmlReport($Report, $Doc) {
     $out.Add('<style>' + $HtmlStyle + '</style></head><body>')
     $out.Add('<h1>AI agents &ndash; ' + (Format-Html $hi.host) + '</h1>')
     $meta = @(("$($hi.os) $($hi.version).$($hi.ubr)"), "generated $(([string]$Report.generated).Replace('T', ' '))",
-              "$($Report.summary.user_profiles) user profiles checked", ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'Veltrix'))
+              "$($Report.summary.user_profiles) user profiles checked", ($Report.agent -replace '^vulnagent(-[a-z-]*[a-z])?', 'VulnAgent'))
     $out.Add('<div class="mut">' + (($meta | ForEach-Object { Format-Html $_ }) -join ' &middot; ') + '</div>')
     if ($Report.errors) {
         $out.Add('<div class="warn"><b>Part of the scan failed</b>, so this report may be incomplete:<ul>' +
@@ -3517,7 +3517,7 @@ function Invoke-VulnScan($cfg, $hi) {
         Send-MonitoringAlert 'scan' $report $since $cfg $hi
         if ($patch -and $patch.reboot_required -and $cfg.reboot_after_updates -and -not $NoRestart) {
             Write-Log 'restarting in 10 minutes to finish installing updates'
-            & shutdown.exe /r /t 600 /d p:2:17 /c 'Veltrix: restarting to finish installing Windows updates' | Out-Null
+            & shutdown.exe /r /t 600 /d p:2:17 /c 'VulnAgent: restarting to finish installing Windows updates' | Out-Null
         } elseif ($patch -and $patch.reboot_required) {
             Write-Log 'RESTART NEEDED to finish installing the updates (no-restart policy active: not restarting automatically)'
         }

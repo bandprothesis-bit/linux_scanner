@@ -30,7 +30,7 @@ function Invoke-Msi([string]$Name, [string]$Arguments) {
 function Get-Config { Get-Content $Conf -Raw | ConvertFrom-Json }
 function Get-Task([string]$Name = 'vulnagent') { Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue }
 function Get-Entries {
-    @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { $_.GetValue('DisplayName') -in 'Veltrix', 'vulnagent' } |
+    @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { $_.GetValue('DisplayName') -in 'VulnAgent', 'Veltrix' } |
         ForEach-Object { [pscustomobject]@{ DisplayName = $_.GetValue('DisplayName'); DisplayVersion = $_.GetValue('DisplayVersion') } })
 }
 function Test-Trusted {

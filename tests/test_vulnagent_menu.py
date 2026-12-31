@@ -66,7 +66,7 @@ TITLE = """<title>
 <link rel="alternate icon" type="image/png" href="{% static "dojo/img/favicon.png" %}"/>
 <img src="{% static "dojo/img/logo.svg" %}" alt="DefectDojo">
 """
-TITLE_AFTER = TITLE.replace("    DefectDojo\n", "    Veltrix\n").replace('.svg" %}"', '.svg" %}?v=veltrix"').replace('.png" %}"', '.png" %}?v=veltrix"')
+TITLE_AFTER = TITLE.replace("    DefectDojo\n", "    VulnAgent\n").replace('.svg" %}"', '.svg" %}?v=vulnagent"').replace('.png" %}"', '.png" %}?v=vulnagent"')
 LOGIN = """<img src="{% static "dojo/img/logo.svg" %}" alt="{% trans 'DefectDojo' %}">\n"""
 COVER = """<img src="{% static "dojo/img/logo.png" %}" alt="{% trans 'DefectDojo Logo' %}" width="240"/>\n"""
 FOOTER = "{% block footer %}\n<footer>\n" + LOGO + "%s</footer>\n{% endblock %}\n<p>below</p>\n"
@@ -204,12 +204,9 @@ class MenuTest(unittest.TestCase):
         with with_reports(), contextlib.redirect_stderr(io.StringIO()):
             scope = runpy.run_path(MENU, init_globals=scope)
         self.assertEqual(scope["EXTRA_URL_PATTERNS"], [
-            "mine", ("^dojo/reports/veltrix/executive$", "vulnagent_executive_report"),
-            ("^dojo/reports/veltrix/group$", "vulnagent_group_report"),
-            ("^dojo/reports/veltrix/high-risk$", "vulnagent_high_risk_report"),
-            # the old addresses still open, without a name: {% url %} must give the new ones
-            ("^dojo/reports/vulnagent/executive$", None), ("^dojo/reports/vulnagent/group$", None),
-            ("^dojo/reports/vulnagent/high-risk$", None)])
+            "mine", ("^dojo/reports/vulnagent/executive$", "vulnagent_executive_report"),
+            ("^dojo/reports/vulnagent/group$", "vulnagent_group_report"),
+            ("^dojo/reports/vulnagent/high-risk$", "vulnagent_high_risk_report")])
 
     def test_leaves_the_reports_menu_alone_without_the_file(self):
         loaders, _, log = load(MENU_REPORTS)
@@ -227,7 +224,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(processors, ["other", "dojo.settings.vulnagent_menu.machines",
                                       "dojo.settings.vulnagent_menu.critical_machines",
                                       "dojo.settings.vulnagent_menu.group_findings"])
-        self.assertEqual(re.sub(r".*no (SMTP settings|actions|Ask Veltrix) added.*\n", "", log), "")  # they have tests of their own
+        self.assertEqual(re.sub(r".*no (SMTP settings|actions|Ask VulnAgent) added.*\n", "", log), "")  # they have tests of their own
 
     def test_replaces_the_endpoints_menu_with_one_link(self):
         other = MENU_ENDPOINTS.replace("endpoint", "finding")  # the menus next to it stay
@@ -265,14 +262,14 @@ class MenuTest(unittest.TestCase):
     def test_changes_the_name_and_icon_in_the_browser_tab(self):
         loaders, _, log = load(TITLE)
         self.assertEqual(loaders[0][1]["base.html"], TITLE_AFTER)
-        self.assertEqual(TITLE_AFTER.count("Veltrix"), 1)
-        self.assertEqual(TITLE_AFTER.count("?v=veltrix"), 3)
+        self.assertEqual(TITLE_AFTER.count("VulnAgent"), 1)
+        self.assertEqual(TITLE_AFTER.count("?v=vulnagent"), 3)
         self.assertNotIn("tab icon", log)
 
     def test_gives_the_logo_a_new_address_on_every_page_that_has_it(self):
         pages = load("")[0][0][1]
-        self.assertEqual(pages["dojo/login.html"], LOGIN.replace(' %}" alt', ' %}?v=veltrix" alt'))
-        self.assertEqual(pages["dojo/report_cover_page.html"], COVER.replace(' %}" alt', ' %}?v=veltrix" alt'))
+        self.assertEqual(pages["dojo/login.html"], LOGIN.replace(' %}" alt', ' %}?v=vulnagent" alt'))
+        self.assertEqual(pages["dojo/report_cover_page.html"], COVER.replace(' %}" alt', ' %}?v=vulnagent" alt'))
 
     def test_changes_only_a_name_inside_the_title(self):
         loaders, _, log = load("<title>other</title>\n<p>DefectDojo</p>\n")

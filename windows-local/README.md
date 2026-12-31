@@ -1,6 +1,6 @@
-# Veltrix for Windows without a server: reports on each machine
+# VulnAgent for Windows without a server: reports on each machine
 
-The same scan, hardening check and AI agent scan as [Veltrix agent for Windows](../windows/README.md), without DefectDojo. Nothing is uploaded and there is no API key: each machine keeps its own reports in `C:\vulnagent-local\reports`.
+The same scan, hardening check and AI agent scan as [VulnAgent for Windows](../windows/README.md), without DefectDojo. Nothing is uploaded and there is no API key: each machine keeps its own reports in `C:\vulnagent-local\reports`.
 
 Use it on machines that can't reach DefectDojo, where there is no DefectDojo, or when you only want a report per machine.
 

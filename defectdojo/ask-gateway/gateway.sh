@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The AI service of Ask Veltrix in your Azure, for the DefectDojo servers of all your customers.
+# The AI service of Ask VulnAgent in your Azure, for the DefectDojo servers of all your customers.
 #
 #   ./gateway.sh setup --name NAME --organization "COMPANY LTD" --country GR [--industry technology]
 #                      [--group GROUP] [--location swedencentral] [--capacity 200]
@@ -76,18 +76,20 @@ PROVIDER=${MODEL//./-}   # the import below registers the model's account under 
 
 # The customers as they are in Azure: [{"name": "customer-a", "monthlyUsd": 50}]
 customers() {
-    local alias
-    if ! alias=$(az rest --method get --url "$GATEWAY_ID/workspaces/default/aliases/ask-veltrix?api-version=$API" 2>&1); then
-        case "$alias" in *NotFound*|*"Not Found"*) echo '[]'; return 0 ;; esac
+    local alias name found=""
+    for name in ask-vulnagent ask-veltrix; do   # the second: a gateway from before January 2027, until the next change
+        if alias=$(az rest --method get --url "$GATEWAY_ID/workspaces/default/aliases/$name?api-version=$API" 2>&1); then found=yes; break; fi
+        case "$alias" in *NotFound*|*"Not Found"*) continue ;; esac
         printf '%s\n' "$alias" >&2   # never go on with an empty list after another error: it would remove all budgets
         return 1
-    fi
+    done
+    [ -n "$found" ] || { echo '[]'; return 0; }
     jq -ce '[.properties.policies[] | select(.type == "costLimit") | (.overrides // [])[]
              | {name: (.apiKeyResourceId | split("/") | last), monthlyUsd: .amount}]' <<<"$alias"
 }
 
 apply_customers() { # apply_customers JSON
-    az deployment group create --resource-group "$GROUP" --name ask-veltrix-customers --template-file "$HERE/customers.bicep" \
+    az deployment group create --resource-group "$GROUP" --name ask-vulnagent-customers --template-file "$HERE/customers.bicep" \
         --parameters name="$NAME" provider="$PROVIDER" model="$REGISTERED" customers="$1" --output none
 }
 
@@ -120,7 +122,7 @@ try_key() { # try_key CUSTOMER URL
         # the key goes in on standard input: on the command line, "ps" would show it
         reply=$(printf 'header = "Authorization: Bearer %s"\n' "$(cat "$KEYS/$1.key")" | curl -sS -K - -m 60 -w '\n%{http_code}' \
             -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01' "$2" \
-            -d '{"model":"ask-veltrix","max_tokens":1000,"messages":[{"role":"user","content":"This is a connection test. Answer with the word OK."}]}' || true)
+            -d '{"model":"ask-vulnagent","max_tokens":1000,"messages":[{"role":"user","content":"This is a connection test. Answer with the word OK."}]}' || true)
         code=${reply##*$'\n'}
         [ "$code" != 200 ] || { echo "The model answered with this key."; return 0; }
         [ "$i" = 6 ] || { echo "   not ready yet ($code), trying again in 30 seconds"; sleep "${WAIT:-30}"; }
@@ -152,7 +154,7 @@ case "$COMMAND" in
         done
         [ "$(az group exists --name "$GROUP")" = true ] || az group create --name "$GROUP" --location "$LOCATION" --output none
         say "Making the model and the gateway (some minutes)"
-        az deployment group create --resource-group "$GROUP" --name ask-veltrix --template-file "$HERE/main.bicep" --output none \
+        az deployment group create --resource-group "$GROUP" --name ask-vulnagent --template-file "$HERE/main.bicep" --output none \
             --parameters name="$NAME" location="$LOCATION" modelName="$MODEL" modelVersion="$MODEL_VERSION" capacity="$CAPACITY" \
             organizationName="$ORGANIZATION" countryCode="$COUNTRY" industry="$INDUSTRY"
         for key in NAME GROUP LOCATION ORGANIZATION COUNTRY INDUSTRY CAPACITY MODEL MODEL_VERSION; do echo "$key=${!key}"; done > "$SAVED"

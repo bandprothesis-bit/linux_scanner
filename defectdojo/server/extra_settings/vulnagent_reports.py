@@ -243,7 +243,7 @@ def report(request, kind):
     response = render(request, "vulnagent/report.html", {
         "kind": kind, "title": title, "choices": choices, "chosen": chosen, "now": timezone.localtime(),
         "menu": [(name, entry, k == kind) for k, (name, _, entry) in REPORTS.items()],
-        "file_name": " ".join(filter(None, ("Veltrix", title, chosen and chosen[1], timezone.localdate().isoformat()))),
+        "file_name": " ".join(filter(None, ("VulnAgent", title, chosen and chosen[1], timezone.localdate().isoformat()))),
         "total": total, "severities": [(s, total[s]) for s in SEVERITIES], "most": max([total[s] for s in SEVERITIES] + [1]),
         "groups": _groups(rows) if kind == "executive" else [],
         "machines": {"executive": at_risk[:TOP_MACHINES], "group": rows, "high-risk": at_risk}[kind],
@@ -271,9 +271,7 @@ def _page(kind):
 
 def urls(prefix=""):
     from django.urls import re_path  # noqa: PLC0415
-    # the second address is the one from before the new name, for bookmarks
-    return [re_path(rf"^{prefix}reports/{app}/{kind}$", _page(kind), name=name if app == "veltrix" else None)
-            for app in ("veltrix", "vulnagent") for kind, (name, _, _) in REPORTS.items()]
+    return [re_path(rf"^{prefix}reports/vulnagent/{kind}$", _page(kind), name=name) for kind, (name, _, _) in REPORTS.items()]
 
 
 def menu(indent, attributes):
@@ -295,7 +293,7 @@ TEMPLATE = """{% load static %}<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{{ file_name }}</title>
-<link rel="icon" href="{% static 'dojo/img/favicon.svg' %}?v=veltrix">
+<link rel="icon" href="{% static 'dojo/img/favicon.svg' %}?v=vulnagent">
 <style>
 :root { color-scheme: light; --ink: #14213d; --muted: #566074; --line: #dde2ea; --soft: #f5f7fa; --accent: #0a7f6d;
         --critical: #a3142c; --high: #cf4a0c; --medium: #a87400; --low: #3b6ea8; --none: #6b7280; }
@@ -379,7 +377,7 @@ ol.fixes li::before { content: counter(fix); position: absolute; left: 0; font-s
         <h1>{{ title }}{% if kind == "group" and chosen %}: {{ chosen.1 }}{% endif %}</h1>
         <p class="muted">{{ now|date:"DATE_FORMAT" }}{% if kind == "high-risk" %} &middot; {% if chosen %}Group: {{ chosen.1 }}{% else %}All groups{% endif %}{% endif %}{% if total.last_scan %} &middot; Latest scan: {{ total.last_scan|date:"DATE_FORMAT" }}{% endif %}</p>
     </div>
-    <img src="{% static 'dojo/img/logo.svg' %}?v=veltrix" alt="">
+    <img src="{% static 'dojo/img/logo.svg' %}?v=vulnagent" alt="">
 </header>
 
 {% if not total.machines %}<p style="margin-top:24px">No machine has reported yet, or none that your account may see.</p>{% else %}
